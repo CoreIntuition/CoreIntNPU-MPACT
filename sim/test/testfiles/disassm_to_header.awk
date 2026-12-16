@@ -1,6 +1,7 @@
 #!/usr/bin/awk -f
 
 # Copyright 2025 Google LLC
+# Modifications Copyright 2026 CoreIntuition
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -34,7 +35,7 @@ BEGIN {
     print "#include <cstdint>"
     print "#include <vector>"
     print ""
-    print "namespace coralnpu::sim::test_data::" nested_namespace " {"
+    print "namespace coreintnpu::sim::test_data::" nested_namespace " {"
     print ""
     print "struct InstructionData {"
     print "  uint32_t address;"
@@ -65,7 +66,7 @@ END {
     print "  return *instructions;"
     print "}"
     print ""
-    print "}  // namespace coralnpu::sim::test_data::" nested_namespace
+    print "}  // namespace coreintnpu::sim::test_data::" nested_namespace
     print ""
     print "#endif  // " header_guard
 }

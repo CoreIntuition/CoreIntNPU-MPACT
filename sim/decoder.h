@@ -1,4 +1,5 @@
 // Copyright 2023 Google LLC
+// Modifications Copyright 2026 CoreIntuition
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -18,10 +19,10 @@
 #include <cstdint>
 #include <memory>
 
-#include "sim/coralnpu_decoder.h"
-#include "sim/coralnpu_encoding.h"
-#include "sim/coralnpu_enums.h"
-#include "sim/coralnpu_state.h"
+#include "sim/coreintnpu_decoder.h"
+#include "sim/coreintnpu_encoding.h"
+#include "sim/coreintnpu_enums.h"
+#include "sim/coreintnpu_state.h"
 #include "riscv/riscv_generic_decoder.h"
 #include "mpact/sim/generic/arch_state.h"
 #include "mpact/sim/generic/data_buffer.h"
@@ -30,30 +31,30 @@
 #include "mpact/sim/generic/program_error.h"
 #include "mpact/sim/util/memory/memory_interface.h"
 
-namespace coralnpu::sim {
+namespace coreintnpu::sim {
 
 // This is the factory class needed by the generated decoder. It is responsible
 // for creating the decoder for each slot instance. Since the RISC-V
 // architecture only has a single slot, it's a pretty simple class.
-class CoralNPUIsaFactory : public isa32::CoralNPUInstructionSetFactory {
+class CoreIntNPUIsaFactory : public isa32::CoreIntNPUInstructionSetFactory {
  public:
-  std::unique_ptr<isa32::CoralnpuSlot> CreateCoralnpuSlot(
+  std::unique_ptr<isa32::CoreintnpuSlot> CreateCoreintnpuSlot(
       mpact::sim::generic::ArchState* state) override {
-    return std::make_unique<isa32::CoralnpuSlot>(state);
+    return std::make_unique<isa32::CoreintnpuSlot>(state);
   }
 };
 
 // This class implements the generic DecoderInterface and provides a bridge
 // to the (isa specific) generated decoder classes.
-class CoralNPUDecoder : public mpact::sim::generic::DecoderInterface {
+class CoreIntNPUDecoder : public mpact::sim::generic::DecoderInterface {
  public:
   using SlotEnum = isa32::SlotEnum;
   using OpcodeEnum = isa32::OpcodeEnum;
 
-  CoralNPUDecoder(CoralNPUState* state,
+  CoreIntNPUDecoder(CoreIntNPUState* state,
                   mpact::sim::util::MemoryInterface* memory);
-  CoralNPUDecoder() = delete;
-  ~CoralNPUDecoder() override;
+  CoreIntNPUDecoder() = delete;
+  ~CoreIntNPUDecoder() override;
 
   // This will always return a valid instruction that can be executed. In the
   // case of a decode error, the semantic function in the instruction object
@@ -71,23 +72,23 @@ class CoralNPUDecoder : public mpact::sim::generic::DecoderInterface {
   }
 
   // Getter.
-  coralnpu::sim::isa32::CoralNPUEncoding* coralnpu_encoding() const {
-    return coralnpu_encoding_;
+  coreintnpu::sim::isa32::CoreIntNPUEncoding* coreintnpu_encoding() const {
+    return coreintnpu_encoding_;
   }
 
  private:
-  CoralNPUState* state_;
+  CoreIntNPUState* state_;
   std::unique_ptr<mpact::sim::riscv::RiscVGenericDecoder<
-      CoralNPUState, isa32::OpcodeEnum, isa32::CoralNPUEncoding,
-      isa32::CoralNPUInstructionSet>>
+      CoreIntNPUState, isa32::OpcodeEnum, isa32::CoreIntNPUEncoding,
+      isa32::CoreIntNPUInstructionSet>>
       decoder_;
   std::unique_ptr<mpact::sim::generic::ProgramError> decode_error_;
   mpact::sim::generic::DataBuffer* inst_db_;
-  isa32::CoralNPUEncoding* coralnpu_encoding_;
-  CoralNPUIsaFactory* coralnpu_isa_factory_;
-  isa32::CoralNPUInstructionSet* coralnpu_isa_;
+  isa32::CoreIntNPUEncoding* coreintnpu_encoding_;
+  CoreIntNPUIsaFactory* coreintnpu_isa_factory_;
+  isa32::CoreIntNPUInstructionSet* coreintnpu_isa_;
 };
 
-}  // namespace coralnpu::sim
+}  // namespace coreintnpu::sim
 
 #endif  // SIM_DECODER_H_

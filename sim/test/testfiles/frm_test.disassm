@@ -49,7 +49,7 @@ Disassembly of section .text:
 
 000000a0 <init_array_loop_end>:
   a0:	00000297          	auipc	t0,0x0
-  a4:	05428293          	addi	t0,t0,84 # f4 <coralnpu_exception_handler>
+  a4:	05428293          	addi	t0,t0,84 # f4 <coreintnpu_exception_handler>
   a8:	30529073          	csrw	mtvec,t0
   ac:	00010297          	auipc	t0,0x10
   b0:	f6828293          	addi	t0,t0,-152 # 10014 <_ret>
@@ -76,7 +76,7 @@ Disassembly of section .text:
 000000f0 <loop>:
   f0:	0000006f          	j	f0 <loop>
 
-000000f4 <coralnpu_exception_handler>:
+000000f4 <coreintnpu_exception_handler>:
   f4:	00010797          	auipc	a5,0x10
   f8:	f0c78793          	addi	a5,a5,-244 # 10000 <faulted>
   fc:	00100713          	li	a4,1
@@ -86,7 +86,7 @@ Disassembly of section .text:
  10c:	34302773          	csrr	a4,mtval
  110:	00e7a423          	sw	a4,8(a5)
  114:	00100073          	ebreak
- 118:	0000006f          	j	118 <coralnpu_exception_handler+0x24>
+ 118:	0000006f          	j	118 <coreintnpu_exception_handler+0x24>
 
 0000011c <main>:
  11c:	00010797          	auipc	a5,0x10

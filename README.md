@@ -1,34 +1,31 @@
-# CoralNPU Instruction Simulator
+# CoreInt NPU MPACT Instruction Simulator
 
-This project contains the instruction simulator of CoralNPU ML core based on
-[MPACT-Sim](https://github.com/google/mpact-sim) and
-[MPACT-RiscV](https://github.com/google/mpact-riscv). The simulator supports
-RISC-V 32im configuration + CoralNPU-specific SIMD instructions. Please review
-[ISA Spec](https://opensecura.googlesource.com/sw/kelvin/+/master/docs/kelvin_isa.md)
-for more detail
+This project provides the functional instruction-set simulator for **CoreInt NPU**
+based on [MPACT-Sim](https://github.com/google/mpact-sim) and
+[MPACT-RiscV](https://github.com/google/mpact-riscv), supporting RISC-V RV32IMFV
+plus CoreInt NPU vector and matrix (Zvt / M4) extensions.
 
-## Project structure
+## Project Structure
 
 ```
-sim         Simulator implementations
-  |
-  ˪ proto   Trace dump protobuf definition.
-  |
-  ˪ renode  Renode(https://github.com/renode/renode) integration interface
-  |
-  ˪ test    Simulated instruction / Framework function unit tests
+sim/           CoreInt NPU ISA definitions, decoders, and simulator implementation
+  hw_sim/      ABI-isolated shared simulator library (libcoreintnpu_simulator_mpact.so)
+  cosim/       DPI co-simulation wrapper
+  proto/       Trace dump protobuf definitions
+  renode/      Renode integration interface
+  test/        Instruction and simulator unit tests
+cmake/         CMake codegen helpers and ABI verification scripts
 ```
 
-## Build simulator
+## Build & Verify (CMake + Ninja)
 
-To build all targets, run
+Prerequisites: `cmake >= 3.26`, `ninja`, `clang` / `clang++` (or `gcc`/`g++`), `python3`, Java Runtime (`java` for ANTLR4 codegen).
 
 ```bash
-bazel build //...
+cmake --preset dev
+cmake --build --preset dev -j "$(nproc)"
+ctest --preset dev --output-on-failure
 ```
 
-Specifically, the simulator standalone binary can be built with
-
-```bash
-bazel build //sim:coralnpu_sim
-```
+The build produces `build/dev/libcoreintnpu_simulator_mpact.so` exporting
+`coreintnpu_simulator_mpact_create`, verified by `ctest` (`verify_mpact_so`).

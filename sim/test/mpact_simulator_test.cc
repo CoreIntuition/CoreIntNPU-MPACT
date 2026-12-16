@@ -1,4 +1,5 @@
 // Copyright 2026 Google LLC
+// Modifications Copyright 2026 CoreIntuition
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -18,14 +19,14 @@
 #include <string>
 #include <vector>
 
-#include "sim/hw_sim/coralnpu_simulator.h"
+#include "sim/hw_sim/coreintnpu_simulator.h"
 #include "googletest/include/gtest/gtest.h"
 
 namespace {
 
 constexpr uint32_t kUsageFaultMcause = 25;
 
-// RV32I / RVV / CoralNPU instruction encodings.
+// RV32I / RVV / CoreIntNPU instruction encodings.
 constexpr uint32_t kAddiX1X0_42 = 0x02a00093u;   // addi x1, x0, 42
 constexpr uint32_t kLuiX2_0x10 = 0x00010137u;    // lui x2, 0x10 (x2 = 0x10000)
 constexpr uint32_t kSwX1_0X2 = 0x00112023u;      // sw x1, 0(x2)
@@ -53,14 +54,14 @@ struct MemoryAccess {
   bool is_store;
 };
 
-void LoadProgram(CoralNPUSimulator* sim, uint32_t addr,
+void LoadProgram(CoreIntNPUSimulator* sim, uint32_t addr,
                  const std::vector<uint32_t>& instructions) {
   sim->WriteMem(addr, instructions.size() * sizeof(uint32_t),
                 reinterpret_cast<const char*>(instructions.data()));
 }
 
 TEST(MpactSimulatorTest, TraceCallbackReportsEncodingAndDisasm) {
-  std::unique_ptr<CoralNPUSimulator> sim(coralnpu_simulator_mpact_create());
+  std::unique_ptr<CoreIntNPUSimulator> sim(coreintnpu_simulator_mpact_create());
   LoadProgram(sim.get(), /*addr=*/0x0, {kAddiX1X0_42, kMpause});
 
   std::vector<TraceEntry> trace;
@@ -90,7 +91,7 @@ TEST(MpactSimulatorTest, TraceCallbackReportsEncodingAndDisasm) {
 }
 
 TEST(MpactSimulatorTest, TraceCallbackWithoutDisasm) {
-  std::unique_ptr<CoralNPUSimulator> sim(coralnpu_simulator_mpact_create());
+  std::unique_ptr<CoreIntNPUSimulator> sim(coreintnpu_simulator_mpact_create());
   LoadProgram(sim.get(), /*addr=*/0x0, {kAddiX1X0_42, kMpause});
 
   std::vector<TraceEntry> trace;
@@ -113,7 +114,7 @@ TEST(MpactSimulatorTest, TraceCallbackWithoutDisasm) {
 }
 
 TEST(MpactSimulatorTest, MemoryAccessCallbackReportsCoreDataOnly) {
-  std::unique_ptr<CoralNPUSimulator> sim(coralnpu_simulator_mpact_create());
+  std::unique_ptr<CoreIntNPUSimulator> sim(coreintnpu_simulator_mpact_create());
   std::vector<MemoryAccess> accesses;
   EXPECT_TRUE(sim->SetMemoryAccessCallback(
       [&](uint32_t address, uint32_t size, bool is_store) {
@@ -161,7 +162,7 @@ TEST(MpactSimulatorTest, MemoryAccessCallbackReportsCoreDataOnly) {
 }
 
 TEST(MpactSimulatorTest, MemoryAccessCallbackSkipsMaskedVectorElements) {
-  std::unique_ptr<CoralNPUSimulator> sim(coralnpu_simulator_mpact_create());
+  std::unique_ptr<CoreIntNPUSimulator> sim(coreintnpu_simulator_mpact_create());
   std::vector<MemoryAccess> accesses;
   EXPECT_TRUE(sim->SetMemoryAccessCallback(
       [&](uint32_t address, uint32_t size, bool is_store) {
@@ -192,13 +193,13 @@ TEST(MpactSimulatorTest, MemoryAccessCallbackSkipsMaskedVectorElements) {
 }
 
 TEST(MpactSimulatorTest, ReadCoreStateAfterMpause) {
-  std::unique_ptr<CoralNPUSimulator> sim(coralnpu_simulator_mpact_create());
+  std::unique_ptr<CoreIntNPUSimulator> sim(coreintnpu_simulator_mpact_create());
   LoadProgram(sim.get(), /*addr=*/0x0, {kLuiX2_0x10, kCsrwMepcX2, kMpause});
 
   sim->Run(/*start_addr=*/0x0);
   ASSERT_TRUE(sim->WaitForTermination(/*timeout=*/0));
 
-  CoralNPUCoreState state;
+  CoreIntNPUCoreState state;
   ASSERT_TRUE(sim->ReadCoreState(&state));
   EXPECT_TRUE(state.halted);
   EXPECT_FALSE(state.fault);
@@ -209,13 +210,13 @@ TEST(MpactSimulatorTest, ReadCoreStateAfterMpause) {
 }
 
 TEST(MpactSimulatorTest, ReadCoreStateAfterEbreakSetsUsageFault) {
-  std::unique_ptr<CoralNPUSimulator> sim(coralnpu_simulator_mpact_create());
+  std::unique_ptr<CoreIntNPUSimulator> sim(coreintnpu_simulator_mpact_create());
   LoadProgram(sim.get(), /*addr=*/0x0, {kAddiX1X0_42, kEbreak});
 
   sim->Run(/*start_addr=*/0x0);
   ASSERT_TRUE(sim->WaitForTermination(/*timeout=*/0));
 
-  CoralNPUCoreState state;
+  CoreIntNPUCoreState state;
   ASSERT_TRUE(sim->ReadCoreState(&state));
   EXPECT_TRUE(state.halted);
   EXPECT_TRUE(state.fault);
@@ -224,25 +225,25 @@ TEST(MpactSimulatorTest, ReadCoreStateAfterEbreakSetsUsageFault) {
 }
 
 TEST(MpactSimulatorTest, ReadCoreStateAfterWfiNotHalted) {
-  std::unique_ptr<CoralNPUSimulator> sim(coralnpu_simulator_mpact_create());
+  std::unique_ptr<CoreIntNPUSimulator> sim(coreintnpu_simulator_mpact_create());
   LoadProgram(sim.get(), /*addr=*/0x0, {kWfi});
 
   sim->Run(/*start_addr=*/0x0);
   ASSERT_TRUE(sim->WaitForTermination(/*timeout=*/0));
 
-  CoralNPUCoreState state;
+  CoreIntNPUCoreState state;
   ASSERT_TRUE(sim->ReadCoreState(&state));
   EXPECT_FALSE(state.halted);
   EXPECT_FALSE(state.fault);
 }
 
 TEST(MpactSimulatorTest, RunResetsCoreStatusAfterEbreak) {
-  std::unique_ptr<CoralNPUSimulator> sim(coralnpu_simulator_mpact_create());
+  std::unique_ptr<CoreIntNPUSimulator> sim(coreintnpu_simulator_mpact_create());
   LoadProgram(sim.get(), /*addr=*/0x0, {kEbreak, kMpause, kWfi});
 
   sim->Run(/*start_addr=*/0x0);
   ASSERT_TRUE(sim->WaitForTermination(/*timeout=*/0));
-  CoralNPUCoreState state;
+  CoreIntNPUCoreState state;
   ASSERT_TRUE(sim->ReadCoreState(&state));
   EXPECT_TRUE(state.halted);
   EXPECT_TRUE(state.fault);
@@ -263,7 +264,7 @@ TEST(MpactSimulatorTest, RunResetsCoreStatusAfterEbreak) {
 }
 
 TEST(MpactSimulatorTest, TraceCallbackAfterUntracedRunInvalidatesDecodeCache) {
-  std::unique_ptr<CoralNPUSimulator> sim(coralnpu_simulator_mpact_create());
+  std::unique_ptr<CoreIntNPUSimulator> sim(coreintnpu_simulator_mpact_create());
   LoadProgram(sim.get(), /*addr=*/0x0, {kAddiX1X0_42, kMpause});
 
   // First run executes without tracing, caching unwrapped instructions.
@@ -315,7 +316,7 @@ TEST(MpactSimulatorTest, TraceCallbackAfterUntracedRunInvalidatesDecodeCache) {
 }
 
 TEST(MpactSimulatorTest, SetTraceCallbackWhileRunningReturnsFalse) {
-  std::unique_ptr<CoralNPUSimulator> sim(coralnpu_simulator_mpact_create());
+  std::unique_ptr<CoreIntNPUSimulator> sim(coreintnpu_simulator_mpact_create());
   LoadProgram(sim.get(), /*addr=*/0x0, {kAddiX1X0_42, kMpause});
 
   std::vector<uint32_t> traced_pcs;
@@ -342,7 +343,7 @@ TEST(MpactSimulatorTest, SetTraceCallbackWhileRunningReturnsFalse) {
 }
 
 TEST(MpactSimulatorTest, SetMemoryAccessCallbackWhileRunningReturnsFalse) {
-  std::unique_ptr<CoralNPUSimulator> sim(coralnpu_simulator_mpact_create());
+  std::unique_ptr<CoreIntNPUSimulator> sim(coreintnpu_simulator_mpact_create());
   LoadProgram(sim.get(), /*addr=*/0x0,
               {kLuiX2_0x10, kAddiX1X0_42, kSwX1_0X2, kLwX3_0X2, kMpause});
 

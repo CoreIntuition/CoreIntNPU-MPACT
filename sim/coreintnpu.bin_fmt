@@ -1,0 +1,26 @@
+// CoreIntNPU instruction decoder.
+decoder CoreIntNPU {
+  namespace coreintnpu::sim::encoding;
+  opcode_enum = "isa32::OpcodeEnum";
+  includes {
+    #include "sim/coreintnpu_decoder.h"
+  }
+  CoreIntNPUInst;
+  CoreIntNPUVectorArithInst;
+  CoreIntNPUVectorConvInst;
+  CoreIntNPUVectorMemoryInst;
+  CoreIntNPUVectorMulInst;
+  CoreIntNPUVectorShiftInst;
+  RiscVZbbInst32;
+  RiscVZbbInst32Only;
+  RiscVZbbImmInst32;
+};
+
+#include "coreintnpu_format.bin_fmt"
+#include "coreintnpu_arith.bin_fmt"
+#include "coreintnpu_base.bin_fmt"
+#include "coreintnpu_conv.bin_fmt"
+#include "coreintnpu_memory.bin_fmt"
+#include "coreintnpu_mul.bin_fmt"
+#include "coreintnpu_shift.bin_fmt"
+#include "riscv/riscv32zb.bin_fmt"

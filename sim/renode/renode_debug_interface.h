@@ -1,5 +1,6 @@
 /*
  * Copyright 2023 Google LLC
+ * Modifications Copyright 2026 CoreIntuition
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,7 +25,7 @@
 #include "absl/status/statusor.h"
 #include "mpact/sim/generic/core_debug_interface.h"
 
-namespace coralnpu::sim::renode {
+namespace coreintnpu::sim::renode {
 
 // This structure mirrors the one defined in renode to provide information
 // about the target registers. Do not change, as it maps to the marshaling
@@ -56,6 +57,6 @@ class RenodeDebugInterface : public mpact::sim::generic::CoreDebugInterface {
                                  uint64_t start_address) = 0;
 };
 
-}  // namespace coralnpu::sim::renode
+}  // namespace coreintnpu::sim::renode
 
 #endif  // SIM_RENODE_RENODE_DEBUG_INTERFACE_H_

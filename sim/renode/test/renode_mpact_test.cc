@@ -1,4 +1,5 @@
 // Copyright 2023 Google LLC
+// Modifications Copyright 2026 CoreIntuition
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -26,14 +27,14 @@
 #include "absl/strings/str_cat.h"
 #include "riscv/riscv_debug_info.h"
 
-// This file contains a test of the RenodeMpact interface using coralnpu.
+// This file contains a test of the RenodeMpact interface using coreintnpu.
 
 namespace {
 
-using coralnpu::sim::renode::ExecutionResult;
+using coreintnpu::sim::renode::ExecutionResult;
 using mpact::sim::riscv::DebugRegisterEnum;
 
-constexpr char kEbreakExecutableFileName[] = "coralnpu_ebreak.elf";
+constexpr char kEbreakExecutableFileName[] = "coreintnpu_ebreak.elf";
 constexpr char kExecutableFileName[] = "hello_world_mpause.elf";
 constexpr char kBinFileName[] = "hello_world_mpause.bin";
 constexpr uint64_t kBinFileAddress = 0x0;
