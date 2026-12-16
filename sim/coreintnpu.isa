@@ -1,0 +1,31 @@
+// This file define the coreintnpu isa for mpact-sim. For more info on mpact-sim isa
+// format, check: go/mpact-sim-codelabs-riscv-instruction-decoder
+
+// First disasm field is 18 char wide and left justified.
+disasm widths = {-18};
+
+int global_latency = 0;
+
+isa CoreIntNPU {
+  namespace coreintnpu::sim::isa32;
+  slots { coreintnpu; }
+}
+
+#include "coreintnpu_base.isa"
+#include "coreintnpu_arith.isa"
+#include "coreintnpu_shift.isa"
+#include "coreintnpu_memory.isa"
+#include "coreintnpu_mul.isa"
+#include "riscv/riscv32zb.isa"
+
+// Combining all coreintnpu instruction sets.
+slot coreintnpu : riscv32i, riscv32m, zicsr, zfencei, privileged, coreintnpu_arith,
+    coreintnpu_conv, coreintnpu_log, coreintnpu_memory, coreintnpu_mul, coreintnpu_shift,
+    coreintnpu_vector_memory, riscv32_zbb, riscv32_zbb_imm {
+  includes {
+    #include "sim/coreintnpu_instructions.h"
+  }
+  default opcode =
+    disasm: "Illegal instruction at 0x%(@:08x)",
+    semfunc: "&CoreIntNPUIllegalInstruction";
+}

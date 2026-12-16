@@ -1,4 +1,5 @@
 // Copyright 2023 Google LLC
+// Modifications Copyright 2026 CoreIntuition
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -18,7 +19,7 @@
 #include <limits>
 #include <string>
 
-#include "sim/coralnpu_top.h"
+#include "sim/coreintnpu_top.h"
 #include "sim/renode/renode_debug_interface.h"
 #include "absl/log/log.h"
 #include "absl/strings/str_cat.h"
@@ -26,15 +27,15 @@
 #include "mpact/sim/util/program_loader/elf_program_loader.h"
 
 // This function must be defined in the library.
-extern coralnpu::sim::renode::RenodeDebugInterface* CreateCoralNPUSim(
+extern coreintnpu::sim::renode::RenodeDebugInterface* CreateCoreIntNPUSim(
     std::string);
 
-extern coralnpu::sim::renode::RenodeDebugInterface* CreateCoralNPUSim(
+extern coreintnpu::sim::renode::RenodeDebugInterface* CreateCoreIntNPUSim(
     std::string, uint64_t, uint64_t, uint8_t**);
 
 // External "C" functions visible to Renode.
-using coralnpu::sim::renode::RenodeAgent;
-using coralnpu::sim::renode::RenodeCpuRegister;
+using coreintnpu::sim::renode::RenodeAgent;
+using coreintnpu::sim::renode::RenodeCpuRegister;
 
 // Implementation of the C interface functions. They each forward the call to
 // the corresponding method in RenodeAgent.
@@ -89,7 +90,7 @@ int32_t halt(int32_t id, int32_t* status) {
   return RenodeAgent::Instance()->Halt(id, status);
 }
 
-namespace coralnpu::sim::renode {
+namespace coreintnpu::sim::renode {
 
 RenodeAgent* RenodeAgent::instance_ = nullptr;
 uint32_t RenodeAgent::count_ = 0;
@@ -97,7 +98,7 @@ uint32_t RenodeAgent::count_ = 0;
 // Create the debug instance by calling the factory function.
 int32_t RenodeAgent::Construct(int32_t max_name_length) {
   std::string name = absl::StrCat("renode", count_);
-  auto* dbg = CreateCoralNPUSim(name);
+  auto* dbg = CreateCoreIntNPUSim(name);
   if (dbg == nullptr) {
     return -1;
   }
@@ -111,7 +112,7 @@ int32_t RenodeAgent::Construct(int32_t max_name_length,
                                uint64_t memory_size_bytes,
                                uint8_t** mem_block_ptr_list) {
   std::string name = absl::StrCat("renode", count_);
-  auto* dbg = CreateCoralNPUSim(name, memory_block_size_bytes,
+  auto* dbg = CreateCoreIntNPUSim(name, memory_block_size_bytes,
                                 memory_size_bytes, mem_block_ptr_list);
   if (dbg == nullptr) {
     return -1;
@@ -396,7 +397,7 @@ int32_t RenodeAgent::Halt(int32_t id, int32_t* status) {
       case *HaltReason::kNone:
         *status = static_cast<int32_t>(ExecutionResult::kOk);
         break;
-      case coralnpu::sim::kHaltAbort:
+      case coreintnpu::sim::kHaltAbort:
         *status = static_cast<int32_t>(ExecutionResult::kAborted);
         break;
       default:
@@ -406,4 +407,4 @@ int32_t RenodeAgent::Halt(int32_t id, int32_t* status) {
   return 0;
 }
 
-}  // namespace coralnpu::sim::renode
+}  // namespace coreintnpu::sim::renode

@@ -1,4 +1,5 @@
 // Copyright 2025 Google LLC
+// Modifications Copyright 2026 CoreIntuition
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -19,9 +20,9 @@
 #include <string>
 #include <utility>
 
-#include "sim/coralnpu_m3_user_decoder.h"
-#include "sim/coralnpu_v2_state.h"
-#include "sim/hw_sim/coralnpu_simulator.h"
+#include "sim/coreintnpu_m3_user_decoder.h"
+#include "sim/coreintnpu_v2_state.h"
+#include "sim/hw_sim/coreintnpu_simulator.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
@@ -44,7 +45,7 @@ namespace {
 
 const uint32_t kAddrMailbox = 0x401fc000;  // user-configurable
 
-// The mcause of the CoralNPU usage fault (custom cause 24 + 1), which the RTL
+// The mcause of the CoreIntNPU usage fault (custom cause 24 + 1), which the RTL
 // raises on ebreak.
 constexpr uint32_t kMcauseUsageFault = 25;
 
@@ -267,7 +268,7 @@ class ObservedInstruction : public ::mpact::sim::generic::Instruction {
         encoding_(encoding),
         observer_state_(observer_state) {
     // NOMUTANTS(SBR): Internal RiscVTop opcode counter bookkeeping; not exposed
-    // by CoralNPUSimulator.
+    // by CoreIntNPUSimulator.
     set_opcode(inst->opcode());
     set_size(inst->size());
     set_semantic_function(
@@ -295,7 +296,7 @@ class ObservedInstruction : public ::mpact::sim::generic::Instruction {
   const ObserverState* observer_state_;
 };
 
-// Forwards to the CoralNPU decoder. Marks instruction fetches, so that they
+// Forwards to the CoreIntNPU decoder. Marks instruction fetches, so that they
 // aren't reported as data accesses, and wraps the decoded instructions in
 // ObservedInstruction while a trace callback is set.
 class ObservingDecoder : public ::mpact::sim::generic::DecoderInterface {
@@ -316,7 +317,7 @@ class ObservingDecoder : public ::mpact::sim::generic::DecoderInterface {
     ::mpact::sim::generic::Instruction* inst =
         decoder_->DecodeInstruction(address);
     observer_state_->decoding = false;
-    // NOMUTANTS(LCR): Defensive null guard; CoralNPUM3UserDecoder never
+    // NOMUTANTS(LCR): Defensive null guard; CoreIntNPUM3UserDecoder never
     // returns null.
     if (inst == nullptr) return nullptr;
     // Without a trace callback, the instruction runs without the wrapper.
@@ -331,7 +332,7 @@ class ObservingDecoder : public ::mpact::sim::generic::DecoderInterface {
     memory_->Load(address, encoding_db_, nullptr, nullptr);
     uint32_t encoding = encoding_db_->Get<uint32_t>(0);
     // Compressed instructions are 16 bits wide.
-    // NOMUTANTS(LCR): CoralNPUM3UserDecoder currently decodes only 32-bit
+    // NOMUTANTS(LCR): CoreIntNPUM3UserDecoder currently decodes only 32-bit
     // instructions; kept defensively to match the TraceCallback contract for
     // compressed instructions.
     if (inst->size() == 2) encoding &= 0xffff;
@@ -373,7 +374,7 @@ class ObservingDecoder : public ::mpact::sim::generic::DecoderInterface {
   bool has_wrapped_ = false;
 };
 
-class MpactSimulator final : public CoralNPUSimulator {
+class MpactSimulator final : public CoreIntNPUSimulator {
  public:
   MpactSimulator()
       : memory_(),
@@ -383,10 +384,10 @@ class MpactSimulator final : public CoralNPUSimulator {
         rv_fp_state_(rv_state_.csr_set(), &rv_state_),
         rvv_state_(
             &rv_state_,
-            /*byte_length=*/::coralnpu::sim::kCoralNPUV2VectorByteLength),
+            /*byte_length=*/::coreintnpu::sim::kCoreIntNPUV2VectorByteLength),
         rv_decoder_(&rv_state_, &dma_memory_),
         observing_decoder_(&rv_decoder_, &memory_, &observer_state_),
-        rv_top_("CoralNPUPlaceholder", &rv_state_, &observing_decoder_) {
+        rv_top_("CoreIntNPUPlaceholder", &rv_state_, &observing_decoder_) {
     // Make sure the architectural and abi register aliases are added.
     std::string reg_name;
     for (int i = 0; i < 32; i++) {
@@ -402,7 +403,7 @@ class MpactSimulator final : public CoralNPUSimulator {
 
       reg_name = absl::StrCat(mpact::sim::riscv::RiscVState::kVregPrefix, i);
       (void)rv_state_.AddRegister<::mpact::sim::riscv::RVVectorRegister>(
-          reg_name, /*width=*/::coralnpu::sim::kCoralNPUV2VectorByteLength);
+          reg_name, /*width=*/::coreintnpu::sim::kCoreIntNPUV2VectorByteLength);
     }
     rv_state_.set_rv_fp(&rv_fp_state_);
     rv_state_.set_rv_vector(&rvv_state_);
@@ -416,13 +417,13 @@ class MpactSimulator final : public CoralNPUSimulator {
     rv_state_.misa()->Set(static_cast<uint32_t>(0x40201120));
 
     // Register a full-range memory region with Read/Write/Execute permissions.
-    // The custom CoralNPUV2State enforces memory permission checks for all
+    // The custom CoreIntNPUV2State enforces memory permission checks for all
     // decoded load/store instructions. Since this simulator wrapper maps memory
     // dynamically without registering explicit regions (using
     // FlatDemandMemory), we must allow all accesses to prevent permission fault
     // traps on execution.
     rv_state_.AddMemoryRegion(
-        0, 0xFFFFFFFF, ::coralnpu::sim::MemoryPermission::kReadWriteExecute);
+        0, 0xFFFFFFFF, ::coreintnpu::sim::MemoryPermission::kReadWriteExecute);
 
     // Register handler for the custom 'mpause' instruction.
     // When the firmware terminates successfully, it executes 'mpause'. The
@@ -501,25 +502,25 @@ class MpactSimulator final : public CoralNPUSimulator {
   ~MpactSimulator() final = default;
 
   void ReadMem(uint32_t addr, size_t size, char* data) final;
-  const CoralNPUMailbox& ReadMailbox() final;
+  const CoreIntNPUMailbox& ReadMailbox() final;
   void WriteMem(uint32_t addr, size_t size, const char* data) final;
-  void WriteMailbox(const CoralNPUMailbox& mailbox) final;
+  void WriteMailbox(const CoreIntNPUMailbox& mailbox) final;
   void Run(uint32_t start_addr) final;
   bool WaitForTermination(int timeout) final;
   uint64_t GetCycleCount() const final;
   bool SetTraceCallback(TraceCallback callback, bool disasm) final;
   bool SetMemoryAccessCallback(MemoryAccessCallback callback) final;
-  bool ReadCoreState(CoralNPUCoreState* state) final;
+  bool ReadCoreState(CoreIntNPUCoreState* state) final;
 
  private:
-  CoralNPUMailbox mailbox_;
+  CoreIntNPUMailbox mailbox_;
   ObserverState observer_state_;
   ::mpact::sim::util::FlatDemandMemory memory_;
   DmaMemoryWrapper dma_memory_;
-  ::coralnpu::sim::CoralNPUV2State rv_state_;
+  ::coreintnpu::sim::CoreIntNPUV2State rv_state_;
   ::mpact::sim::riscv::RiscVFPState rv_fp_state_;
   ::mpact::sim::riscv::RiscVVectorState rvv_state_;
-  ::coralnpu::sim::CoralNPUM3UserDecoder rv_decoder_;
+  ::coreintnpu::sim::CoreIntNPUM3UserDecoder rv_decoder_;
   ObservingDecoder observing_decoder_;
   ::mpact::sim::riscv::RiscVTop rv_top_;
   // The status of the core, as in the status register of the RTL: mpause
@@ -538,7 +539,7 @@ void MpactSimulator::ReadMem(uint32_t addr, size_t size, char* data) {
   assert(result.ok());
 }
 
-const CoralNPUMailbox& MpactSimulator::ReadMailbox() {
+const CoreIntNPUMailbox& MpactSimulator::ReadMailbox() {
   auto result = rv_top_.ReadMemory(
       kAddrMailbox, reinterpret_cast<char*>(mailbox_.message), 16);
   if (!result.ok()) {
@@ -556,7 +557,7 @@ void MpactSimulator::WriteMem(uint32_t addr, size_t size, const char* data) {
   assert(result.ok());
 }
 
-void MpactSimulator::WriteMailbox(const CoralNPUMailbox& mailbox) {
+void MpactSimulator::WriteMailbox(const CoreIntNPUMailbox& mailbox) {
   for (int i = 0; i < 4; i++) {
     mailbox_.message[i] = mailbox.message[i];
   }
@@ -630,14 +631,14 @@ bool MpactSimulator::SetMemoryAccessCallback(MemoryAccessCallback callback) {
   return true;
 }
 
-bool MpactSimulator::ReadCoreState(CoralNPUCoreState* state) {
+bool MpactSimulator::ReadCoreState(CoreIntNPUCoreState* state) {
   // After a failed run, the state of the core is unknown.
   if (run_failed_) return false;
   auto pc = rv_top_.ReadRegister("pc");
   auto minstret = rv_state_.csr_set()->GetCsr("minstret");
   auto minstreth = rv_state_.csr_set()->GetCsr("minstreth");
   // Without the pc and minstret, the state is incomplete.
-  // NOMUTANTS(LCR): Defensive guard; CoralNPUV2State always registers pc,
+  // NOMUTANTS(LCR): Defensive guard; CoreIntNPUV2State always registers pc,
   // minstret, and minstreth.
   if (!pc.ok() || !minstret.ok() || !minstreth.ok()) return false;
   state->halted = halted_;
@@ -655,6 +656,6 @@ bool MpactSimulator::ReadCoreState(CoralNPUCoreState* state) {
 
 }  // namespace
 
-extern "C" CoralNPUSimulator* coralnpu_simulator_mpact_create(void) {
+extern "C" CoreIntNPUSimulator* coreintnpu_simulator_mpact_create(void) {
   return new MpactSimulator();
 }

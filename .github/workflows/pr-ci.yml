@@ -1,0 +1,47 @@
+name: CoreIntNPU-MPACT PR CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: coreintnpu-mpact-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cmake-ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify CoreIntNPU brand hygiene and license compliance
+        run: |
+          set -euo pipefail
+          python3 tools/rebrand/rebrand_test.py
+          python3 tools/rebrand/rebrand.py --check
+          python3 tools/rebrand/check_brand.py
+
+      - name: Install build prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build clang lld openjdk-17-jre-headless
+
+      - name: Cache MPACT dependency downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/coreint-cmake-deps/downloads
+          key: coreintnpu-mpact-dl-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: coreintnpu-mpact-dl-
+
+      - name: Configure, build, and test via CMake
+        run: |
+          set -euo pipefail
+          cmake --preset ci -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake --build --preset ci -j "$(nproc)"
+          ctest --preset ci --output-on-failure
