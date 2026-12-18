@@ -29,3 +29,11 @@ ctest --preset dev --output-on-failure
 
 The build produces `build/dev/libcoreintnpu_simulator_mpact.so` exporting
 `coreintnpu_simulator_mpact_create`, verified by `ctest` (`verify_mpact_so`).
+
+## License & Attribution
+
+CoreInt NPU MPACT Simulator is maintained by CoreIntuition and licensed under the
+[Apache License, Version 2.0](LICENSE). It is derived from Google's
+[Coral NPU MPACT Simulator](https://github.com/google-coral/coralnpu-mpact) <!-- coreintnpu-rebrand: keep-upstream -->
+(Apache License, Version 2.0); see [NOTICE](NOTICE) for full upstream copyright
+attributions.
