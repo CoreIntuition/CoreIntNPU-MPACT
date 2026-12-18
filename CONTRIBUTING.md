@@ -1,28 +1,38 @@
-# How to Contribute
+# Contributing to CoreInt NPU MPACT Simulator
 
-We'd love to accept your patches and contributions to this project. There are
-just a few small guidelines you need to follow.
+Thank you for your interest in contributing to **CoreInt NPU MPACT Simulator**!
 
-## Contributor License Agreement
+## Licensing of Contributions
 
-Contributions to this project must be accompanied by a Contributor License
-Agreement. You (or your employer) retain the copyright to your contribution;
-this simply gives us permission to use and redistribute your contributions as
-part of the project. Head over to <https://cla.developers.google.com/> to see
-your current agreements on file or to sign a new one.
+This project is licensed under the [Apache License, Version 2.0](LICENSE).
+No separate Contributor License Agreement (CLA) is required. Under Section 5 of
+the Apache License 2.0, any contribution intentionally submitted via a GitHub
+Pull Request for inclusion in this project shall be under the terms and
+conditions of the Apache License 2.0, without any additional terms or conditions.
 
-You generally only need to submit a CLA once, so if you've already submitted one
-(even if it was for a different project), you probably don't need to do it
-again.
+Please ensure that:
 
-## Code Reviews
+- New source files include an Apache-2.0 license header (`Copyright <Year> <Author>`).
+- Modified upstream files preserve all existing copyright notices (see [NOTICE](NOTICE)).
+- You have the right to submit the code under the Apache License 2.0.
 
-All submissions, including submissions by project members, require review. We
-use Gerrit code review for this purpose. Consult
-[Gerrit User Guide](https://gerrit-documentation.storage.googleapis.com/Documentation/3.8.2/intro-user.html)
-for more information.
+## Pull Request Workflow
 
-## Community Guidelines
+1. Fork the repository or create a feature branch from `main`.
+2. Run the local compliance and CMake/CTest checks below.
+3. Open a Pull Request targeting `main`. All changes to `main` require a Pull
+   Request with passing `cmake-ci` checks.
 
-This project follows
-[Google's Open Source Community Guidelines](https://opensource.google/conduct/).
+## Local Verification & Quality Checks
+
+```bash
+# Brand & Apache-2.0 compliance checks
+python3 tools/rebrand/rebrand_test.py
+python3 tools/rebrand/rebrand.py --check
+python3 tools/rebrand/check_brand.py
+
+# CMake configure, build, and test
+cmake --preset dev
+cmake --build --preset dev -j "$(nproc)"
+ctest --preset dev --output-on-failure
+```
