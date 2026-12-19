@@ -83,7 +83,7 @@ class CoreIntNPUM4EncodingTest : public ::testing::Test {
 
   OpcodeEnum Decode(uint32_t inst_word) {
     encoding_.ParseInstruction(inst_word);
-    return encoding_.GetOpcode(SlotEnum::kCoreIntNPUM4, 0);
+    return encoding_.GetOpcode(SlotEnum::kCoreintnpuM4, 0);
   }
 
   std::unique_ptr<FlatDemandMemory> memory_;
