@@ -63,7 +63,7 @@ TEST(CoreIntNPUM3EncodingTest, TestInvalidCsrIndex) {
   encoding.ParseInstruction(inst_word);
 
   auto* source_op = encoding.GetSource(
-      SlotEnum::kCoreIntNPUM3, 0, OpcodeEnum::kCsrrs, SourceOpEnum::kCsr, 0);
+      SlotEnum::kCoreintnpuM3, 0, OpcodeEnum::kCsrrs, SourceOpEnum::kCsr, 0);
 
   ASSERT_NE(source_op, nullptr);
   // It should return an ImmediateOperand with the CSR index.

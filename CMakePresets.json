@@ -13,7 +13,8 @@
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "COREINTNPU_DEPS_CACHE_DIR": "$env{HOME}/.cache/coreint-cmake-deps"
+        "COREINTNPU_DEPS_CACHE_DIR": "$env{HOME}/.cache/coreint-cmake-deps",
+        "COREINTNPU_MPACT_BUILD_TESTS": "ON"
       }
     },
     {

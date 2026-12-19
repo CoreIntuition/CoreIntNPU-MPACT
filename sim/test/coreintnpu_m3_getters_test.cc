@@ -45,7 +45,7 @@ TEST(CoreIntNPUM3GettersTest, TestFrs1) {
   encoding.ParseInstruction(inst_word);
 
   auto* source_op = encoding.GetSource(
-      SlotEnum::kCoreIntNPUM3, 0, OpcodeEnum::kFaddS, SourceOpEnum::kFrs1, 0);
+      SlotEnum::kCoreintnpuM3, 0, OpcodeEnum::kFaddS, SourceOpEnum::kFrs1, 0);
 
   ASSERT_NE(source_op, nullptr);
   state->GetRegister<RVFpRegister>("f11").first->data_buffer()->Set<uint64_t>(
@@ -63,7 +63,7 @@ TEST(CoreIntNPUM3GettersTest, TestFrs2) {
   encoding.ParseInstruction(inst_word);
 
   auto* source_op = encoding.GetSource(
-      SlotEnum::kCoreIntNPUM3, 0, OpcodeEnum::kFaddS, SourceOpEnum::kFrs2, 0);
+      SlotEnum::kCoreintnpuM3, 0, OpcodeEnum::kFaddS, SourceOpEnum::kFrs2, 0);
 
   ASSERT_NE(source_op, nullptr);
   state->GetRegister<RVFpRegister>("f12").first->data_buffer()->Set<uint64_t>(
@@ -81,7 +81,7 @@ TEST(CoreIntNPUM3GettersTest, TestFrs3) {
   encoding.ParseInstruction(inst_word);
 
   auto* source_op = encoding.GetSource(
-      SlotEnum::kCoreIntNPUM3, 0, OpcodeEnum::kFmaddS, SourceOpEnum::kFrs3, 0);
+      SlotEnum::kCoreintnpuM3, 0, OpcodeEnum::kFmaddS, SourceOpEnum::kFrs3, 0);
 
   ASSERT_NE(source_op, nullptr);
   state->GetRegister<RVFpRegister>("f13").first->data_buffer()->Set<uint64_t>(

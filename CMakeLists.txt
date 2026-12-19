@@ -53,6 +53,16 @@ set(COREINTNPU_MPACT_PATCHES "" CACHE STRING
     "Semicolon-separated overlay patch files applied to a build-dir copy of CoreIntNPU-MPACT sim/")
 
 option(COREINTNPU_MPACT_BUILD_SHARED "Build libcoreintnpu_simulator_mpact.so" ON)
+set(COREINTNPU_PYBIND_SRC "" CACHE FILEPATH "Optional pybind11 wrapper source (coreintnpu_v2_sim_pybind.cc)")
+
+# Default unit tests ON for standalone builds (including dev/ci presets), and
+# OFF for add_subdirectory or downstream ExternalProject consumers passing
+# overlay patches or pybind sources (e.g. coreintnpu, coreintnpu-compiler).
+set(_COREINTNPU_MPACT_DEFAULT_BUILD_TESTS OFF)
+if(PROJECT_IS_TOP_LEVEL AND NOT COREINTNPU_MPACT_PATCHES AND NOT COREINTNPU_PYBIND_SRC)
+  set(_COREINTNPU_MPACT_DEFAULT_BUILD_TESTS ON)
+endif()
+option(COREINTNPU_MPACT_BUILD_TESTS "Build MPACT unit tests" ${_COREINTNPU_MPACT_DEFAULT_BUILD_TESTS})
 
 set(FETCHCONTENT_BASE_DIR "${CMAKE_BINARY_DIR}/_deps")
 set(_DL_DIR "${COREINTNPU_DEPS_CACHE_DIR}/downloads")
@@ -626,7 +636,6 @@ if(COREINTNPU_MPACT_BUILD_SHARED AND EXISTS "${_SIM_SRC}/hw_sim/mpact_simulator.
   )
 endif()
 
-set(COREINTNPU_PYBIND_SRC "" CACHE FILEPATH "Optional pybind11 wrapper source (coreintnpu_v2_sim_pybind.cc)")
 if(COREINTNPU_PYBIND_SRC AND EXISTS "${COREINTNPU_PYBIND_SRC}")
   find_package(Python3 COMPONENTS Interpreter Development.Module REQUIRED)
   execute_process(
@@ -657,4 +666,148 @@ if(COREINTNPU_PYBIND_SRC AND EXISTS "${COREINTNPU_PYBIND_SRC}")
   install(TARGETS coreintnpu_v2_sim_pybind
     LIBRARY DESTINATION lib
   )
+endif()
+
+# --- 7. Unit tests (GoogleTest / CTest) ---
+# Note: coreintnpu_cosim_dpi_wrapper_test.cc is intentionally deferred from the
+# standalone CMake test suite because it requires an external SystemVerilog /
+# Verilator svdpi.h header (external/svdpi_h_file/file/svdpi.h).
+if(COREINTNPU_MPACT_BUILD_TESTS)
+  _coreintnpu_download_cached(
+    "https://github.com/google/googletest/releases/download/v1.17.0/googletest-1.17.0.tar.gz"
+    "googletest-1.17.0.tar.gz" "65fab701d9829d38cb77c14acdc431d2108bfdbf8979e40eb8ae567edf10b27c" _GTEST_ARCHIVE)
+  set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+  set(BUILD_GMOCK ON CACHE BOOL "" FORCE)
+  set(gtest_build_tests OFF CACHE BOOL "" FORCE)
+  set(gmock_build_tests OFF CACHE BOOL "" FORCE)
+  set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+  FetchContent_Declare(googletest URL "${_GTEST_ARCHIVE}" DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_MakeAvailable(googletest)
+
+  # Build Abseil's status_matchers directly so we avoid enabling ABSL_BUILD_TEST_HELPERS
+  # (which conflicts with INSTALL_GTEST=OFF when ABSL_ENABLE_INSTALL=ON for RE2).
+  add_library(coreintnpu_absl_status_matchers STATIC
+    "${absl_SOURCE_DIR}/absl/status/internal/status_matchers.cc"
+  )
+  target_link_libraries(coreintnpu_absl_status_matchers PUBLIC
+    absl::base
+    absl::status
+    absl::statusor
+    absl::strings
+    GTest::gmock
+    GTest::gtest
+  )
+  target_compile_options(coreintnpu_absl_status_matchers PRIVATE -O2 -w)
+
+  find_program(_COREINTNPU_AWK_EXECUTABLE NAMES awk gawk mawk REQUIRED)
+
+  set(_TEST_SRC "${_SIM_SRC}/test")
+  set(_TEST_GEN_DIR "${CMAKE_BINARY_DIR}/gen/sim/test")
+
+  function(_coreintnpu_disassm_header disassm_file out_header header_guard nested_namespace)
+    get_filename_component(_out_dir "${out_header}" DIRECTORY)
+    add_custom_command(
+      OUTPUT "${out_header}"
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "${_out_dir}"
+      COMMAND "${Python3_EXECUTABLE}" -c
+        "import subprocess, sys; out = subprocess.check_output([sys.argv[1], '-v', 'header_guard=' + sys.argv[2], '-v', 'nested_namespace=' + sys.argv[3], '-f', sys.argv[4], sys.argv[5]]); open(sys.argv[6], 'wb').write(out)"
+        "${_COREINTNPU_AWK_EXECUTABLE}"
+        "${header_guard}"
+        "${nested_namespace}"
+        "${_TEST_SRC}/testfiles/disassm_to_header.awk"
+        "${disassm_file}"
+        "${out_header}"
+      DEPENDS "${disassm_file}" "${_TEST_SRC}/testfiles/disassm_to_header.awk"
+      COMMENT "Generating ${out_header}"
+      VERBATIM
+    )
+  endfunction()
+
+  set(_ZFBFMIN_GEN_H "${_TEST_GEN_DIR}/coreintnpu_zfbfmin_generated.h")
+  _coreintnpu_disassm_header(
+    "${_TEST_SRC}/testfiles/coreintnpu_zfbfmin.disassm"
+    "${_ZFBFMIN_GEN_H}"
+    "SIM_TEST_COREINTNPU_ZFBFMIN_GENERATED_H_"
+    "coreintnpu_zfbfmin"
+  )
+
+  set(_M4_I8_MATMUL_GEN_H "${_TEST_GEN_DIR}/coreintnpu_m4_i8_matmul_generated.h")
+  _coreintnpu_disassm_header(
+    "${_TEST_SRC}/testfiles/coreintnpu_m4_i8_matmul.disassm"
+    "${_M4_I8_MATMUL_GEN_H}"
+    "SIM_TEST_COREINTNPU_M4_I8_MATMUL_GENERATED_H_"
+    "coreintnpu_m4_i8_matmul"
+  )
+
+  set(_V2_RVV_ADD_GEN_H "${_TEST_GEN_DIR}/coreintnpu_v2_rvv_add_intrinsic_generated.h")
+  _coreintnpu_disassm_header(
+    "${_TEST_SRC}/testfiles/coreintnpu_v2_rvv_add_intrinsic.disassm"
+    "${_V2_RVV_ADD_GEN_H}"
+    "SIM_TEST_COREINTNPU_V2_RVV_ADD_INTRINSIC_GENERATED_H_"
+    "coreintnpu_v2_rvv_add_intrinsic"
+  )
+
+  function(_coreintnpu_add_mpact_gtest target_name src_file)
+    set(_extra_sources ${ARGN})
+    add_executable(${target_name} "${src_file}" ${_extra_sources})
+    target_include_directories(${target_name} PRIVATE
+      "${_COREINTNPU_MPACT_ROOT}"
+      "${CMAKE_BINARY_DIR}/gen"
+      "${googletest_SOURCE_DIR}"
+    )
+    target_link_libraries(${target_name} PRIVATE
+      coreintnpu_mpact_lib
+      coreintnpu_absl_status_matchers
+      GTest::gmock
+      GTest::gtest_main
+    )
+    target_compile_options(${target_name} PRIVATE -O2 -w)
+    add_test(
+      NAME ${target_name}
+      COMMAND $<TARGET_FILE:${target_name}>
+      WORKING_DIRECTORY "${_COREINTNPU_MPACT_ROOT}"
+    )
+    set_tests_properties(${target_name} PROPERTIES TIMEOUT 120)
+  endfunction()
+
+  _coreintnpu_add_mpact_gtest(coreintnpu_v2_state_test "${_TEST_SRC}/coreintnpu_v2_state_test.cc")
+  _coreintnpu_add_mpact_gtest(coreintnpu_v2_user_decoder_test "${_TEST_SRC}/coreintnpu_v2_user_decoder_test.cc")
+  _coreintnpu_add_mpact_gtest(coreintnpu_v2_instructions_test "${_TEST_SRC}/coreintnpu_v2_instructions_test.cc")
+  _coreintnpu_add_mpact_gtest(coreintnpu_m3_encoding_test "${_TEST_SRC}/coreintnpu_m3_encoding_test.cc")
+  _coreintnpu_add_mpact_gtest(coreintnpu_m3_getters_test "${_TEST_SRC}/coreintnpu_m3_getters_test.cc")
+  _coreintnpu_add_mpact_gtest(coreintnpu_m4_config_test "${_TEST_SRC}/coreintnpu_m4_config_test.cc")
+  _coreintnpu_add_mpact_gtest(coreintnpu_m4_encoding_test "${_TEST_SRC}/coreintnpu_m4_encoding_test.cc")
+  _coreintnpu_add_mpact_gtest(coreintnpu_m4_ops_test "${_TEST_SRC}/coreintnpu_m4_ops_test.cc")
+  _coreintnpu_add_mpact_gtest(coreintnpu_m4_state_test "${_TEST_SRC}/coreintnpu_m4_state_test.cc")
+  _coreintnpu_add_mpact_gtest(coreintnpu_xstatus_test "${_TEST_SRC}/coreintnpu_xstatus_test.cc")
+  _coreintnpu_add_mpact_gtest(
+    coreintnpu_zfbfmin_test
+    "${_TEST_SRC}/coreintnpu_zfbfmin_test.cc"
+    "${_ZFBFMIN_GEN_H}"
+  )
+  _coreintnpu_add_mpact_gtest(
+    coreintnpu_simulator_test
+    "${_TEST_SRC}/coreintnpu_simulator_test.cc"
+    "${_M4_I8_MATMUL_GEN_H}"
+    "${_V2_RVV_ADD_GEN_H}"
+  )
+
+  if(TARGET coreintnpu_simulator_mpact)
+    add_executable(mpact_simulator_test "${_TEST_SRC}/mpact_simulator_test.cc")
+    target_include_directories(mpact_simulator_test PRIVATE
+      "${_COREINTNPU_MPACT_ROOT}"
+      "${googletest_SOURCE_DIR}"
+    )
+    target_link_libraries(mpact_simulator_test PRIVATE
+      coreintnpu_simulator_mpact
+      GTest::gtest_main
+    )
+    target_compile_options(mpact_simulator_test PRIVATE -O2 -w)
+    add_test(
+      NAME mpact_simulator_test
+      COMMAND $<TARGET_FILE:mpact_simulator_test>
+      WORKING_DIRECTORY "${_COREINTNPU_MPACT_ROOT}"
+    )
+    set_tests_properties(mpact_simulator_test PROPERTIES TIMEOUT 120)
+  endif()
 endif()
