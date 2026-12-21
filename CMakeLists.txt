@@ -673,6 +673,11 @@ endif()
 # standalone CMake test suite because it requires an external SystemVerilog /
 # Verilator svdpi.h header (external/svdpi_h_file/file/svdpi.h).
 if(COREINTNPU_MPACT_BUILD_TESTS)
+  # Dependencies force BUILD_TESTING off in the cache on reconfiguration.
+  enable_testing()
+  add_test(NAME patch_and_prepare_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch_and_prepare_test.py")
+
   _coreintnpu_download_cached(
     "https://github.com/google/googletest/releases/download/v1.17.0/googletest-1.17.0.tar.gz"
     "googletest-1.17.0.tar.gz" "65fab701d9829d38cb77c14acdc431d2108bfdbf8979e40eb8ae567edf10b27c" _GTEST_ARCHIVE)

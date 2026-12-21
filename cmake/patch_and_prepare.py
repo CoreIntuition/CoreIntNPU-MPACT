@@ -16,6 +16,7 @@
 
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -24,6 +25,8 @@ import sys
 
 def compute_fingerprint(patches: list[str], rewrite_isa: bool) -> str:
   h = hashlib.sha256()
+  # Discard stamps from builds that could silently skip nested patches.
+  h.update(b"patch-format=2\n")
   h.update(f"rewrite_isa={rewrite_isa}\n".encode())
   for p in patches:
     h.update(Path(p).read_bytes())
@@ -61,8 +64,22 @@ def apply_patch(src_dir: Path, patch_file: Path) -> None:
     )
     if fwd.returncode == 0:
       return
+  # A dependency extracted under build/ is not part of its enclosing Git
+  # checkout. Otherwise git apply filters paths by that checkout's prefix,
+  # skips every file, and returns success without modifying anything.
+  env = os.environ.copy()
+  for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+    env.pop(key, None)
+  env["GIT_CEILING_DIRECTORIES"] = str(src_dir.resolve().parent)
+  git_apply = ["git", "apply", "--recount", "-p1"]
+  reverse = subprocess.run(
+      [*git_apply, "--reverse", "--check", str(patch_file)],
+      env=env, cwd=src_dir, capture_output=True, check=False)
+  if reverse.returncode == 0:
+    return
   ga = subprocess.run(
-      ["git", "apply", "--recount", "-p1", str(patch_file)],
+      [*git_apply, str(patch_file)],
+      env=env,
       cwd=src_dir,
       capture_output=True,
       text=True,
