@@ -63,7 +63,11 @@ struct CoreIntNPUV2MemoryRegion {
   MemoryPermission permissions;
 };
 
-constexpr int kCoreIntNPUV2VectorByteLength = 16;
+#ifndef COREINTNPU_MPACT_VLEN
+#define COREINTNPU_MPACT_VLEN 128
+#endif
+static_assert(COREINTNPU_MPACT_VLEN == 128 || COREINTNPU_MPACT_VLEN == 256);
+constexpr int kCoreIntNPUV2VectorByteLength = COREINTNPU_MPACT_VLEN / 8;
 constexpr uint32_t kCoreIntNPUV2DefaultItcmStartAddress = 0x0;
 constexpr uint32_t kCoreIntNPUV2DefaultItcmLength = 0x2000;
 constexpr uint32_t kCoreIntNPUV2DefaultDtcmStartAddress = 0x10000;
