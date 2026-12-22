@@ -115,6 +115,15 @@ using ::testing::ElementsAreArray;
 using ::mpact::sim::generic::operator*;  // NOLINT: clang-tidy false positive.
 
 constexpr uint32_t kGoodLsuAddress = 0x00014000;
+constexpr int kVectorBytes = coreintnpu::sim::kCoreIntNPUV2VectorByteLength;
+constexpr int kWords = kVectorBytes / sizeof(uint32_t);
+
+std::vector<uint32_t> WordOffsets() {
+  std::vector<uint32_t> offsets(kWords);
+  for (int i = 0; i < kWords; ++i) offsets[i] = 4 * i;
+  return offsets;
+}
+
 constexpr std::array<uint32_t, 5> kTestData = {
     0x12345678, 0x90abcdef, 0x87654321, 0xfedcba09, 0x11223344};
 constexpr std::array<uint8_t, 16> kMaskTestData = {
@@ -1220,7 +1229,7 @@ TEST_F(CoreIntNPUV2InstructionTest, VlUnitStride_UnmaskedValidAddress_Succeeds) 
   inst->Execute(/*context=*/nullptr);
   EXPECT_FALSE(was_trap_handler_called_);
 
-  EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>(),
+  EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>().subspan(0, 4),
               ElementsAreArray(absl::MakeSpan(kTestData).subspan(0, 4)));
 }
 
@@ -1255,7 +1264,7 @@ TEST_F(CoreIntNPUV2InstructionTest, VlUnitStride_MaskedValidAddress_Succeeds) {
   inst->Execute(/*context=*/nullptr);
   EXPECT_FALSE(was_trap_handler_called_);
 
-  EXPECT_THAT(v_regs_[1]->data_buffer()->Get<uint32_t>(),
+  EXPECT_THAT(v_regs_[1]->data_buffer()->Get<uint32_t>().subspan(0, 4),
               ElementsAreArray(expected_data));
 }
 
@@ -1297,7 +1306,7 @@ TEST_F(CoreIntNPUV2InstructionTest,
   inst->Execute(/*context=*/nullptr);
   EXPECT_FALSE(was_trap_handler_called_);
 
-  EXPECT_THAT(v_regs_[1]->data_buffer()->Get<uint32_t>(),
+  EXPECT_THAT(v_regs_[1]->data_buffer()->Get<uint32_t>().subspan(0, 4),
               ElementsAreArray(expected_data));
 }
 
@@ -1322,7 +1331,7 @@ TEST_F(CoreIntNPUV2InstructionTest,
   inst->Execute(/*context=*/nullptr);
   EXPECT_FALSE(was_trap_handler_called_);
 
-  EXPECT_THAT(v_regs_[1]->data_buffer()->Get<uint32_t>(),
+  EXPECT_THAT(v_regs_[1]->data_buffer()->Get<uint32_t>().subspan(0, 4),
               ElementsAreArray(expected_data));
 }
 
@@ -1441,7 +1450,8 @@ TEST_F(CoreIntNPUV2InstructionTest, Vlm_AddressAfterRange_Traps) {
 
 TEST_F(CoreIntNPUV2InstructionTest, Vl1r_ValidAddress_Succeeds) {
   // vl1re32
-  SetMemoryContents(kGoodLsuAddress, kTestData);
+  auto data = WordOffsets();
+  SetMemoryContents(kGoodLsuAddress, data);
   SetXRegValue(1, kGoodLsuAddress);
 
   std::unique_ptr<Instruction> inst =
@@ -1451,7 +1461,7 @@ TEST_F(CoreIntNPUV2InstructionTest, Vl1r_ValidAddress_Succeeds) {
   EXPECT_FALSE(was_trap_handler_called_);
 
   EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>(),
-              ElementsAreArray(absl::MakeSpan(kTestData).subspan(0, 4)));
+              ElementsAreArray(data));
 }
 
 TEST_F(CoreIntNPUV2InstructionTest, Vl1r_AddressBeforeRange_Traps) {
@@ -1489,16 +1499,8 @@ TEST_F(CoreIntNPUV2InstructionTest, Vl1r_AddressAfterRange_Traps) {
 
 TEST_F(CoreIntNPUV2InstructionTest, Vl8r_ValidAddress_Succeeds) {
   // vl8re32
-  std::vector<uint32_t> test_data = {
-      0x00000000, 0x11111111, 0x22222222, 0x33333333,  // reg 0
-      0x44444444, 0x55555555, 0x66666666, 0x77777777,  // reg 1
-      0x88888888, 0x99999999, 0xaaaaaaaa, 0xbbbbbbbb,  // reg 2
-      0xcccccccc, 0xdddddddd, 0xeeeeeeee, 0xffffffff,  // reg 3
-      0x00000000, 0x11111111, 0x22222222, 0x33333333,  // reg 4
-      0x44444444, 0x55555555, 0x66666666, 0x77777777,  // reg 5
-      0x88888888, 0x99999999, 0xaaaaaaaa, 0xbbbbbbbb,  // reg 6
-      0xcccccccc, 0xdddddddd, 0xeeeeeeee, 0xffffffff   // reg 7
-  };
+  std::vector<uint32_t> test_data(8 * kWords);
+  for (int i = 0; i < 8 * kWords; ++i) test_data[i] = 0x11111111u * i;
   SetMemoryContents(kGoodLsuAddress, test_data);
   SetXRegValue(1, kGoodLsuAddress);
 
@@ -1511,7 +1513,7 @@ TEST_F(CoreIntNPUV2InstructionTest, Vl8r_ValidAddress_Succeeds) {
   // Verify that the destination registers contain the test data.
   for (int i = 0; i < 8; i++) {
     EXPECT_THAT(v_regs_[8 + i]->data_buffer()->Get<uint32_t>(),
-                ElementsAreArray(absl::MakeSpan(test_data).subspan(i * 4, 4)))
+                ElementsAreArray(absl::MakeSpan(test_data).subspan(i * kWords, kWords)))
         << "Register " << i + 8;
   }
 }
@@ -1549,7 +1551,7 @@ TEST_F(CoreIntNPUV2InstructionTest, VlIndexed_ValidAddress_Succeeds) {
   inst->Execute(/*context=*/nullptr);
   EXPECT_FALSE(was_trap_handler_called_);
 
-  EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>(),
+  EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>().subspan(0, 4),
               ElementsAreArray(absl::MakeSpan(kTestData).subspan(0, 4)));
 }
 
@@ -1735,24 +1737,20 @@ TEST_F(CoreIntNPUV2InstructionTest, VlSegmentIndexed_LastFieldInvalid_Traps) {
 // Verifies that indexed segment vector load succeeds with multiple index
 // registers.
 TEST_F(CoreIntNPUV2InstructionTest, VlSegmentIndexed_MultipleRegisters_Succeeds) {
-  // SEW=32, LMUL=1, vl=3.
-  // vlen_bytes = 16.
-  // index_width = 8 (64-bit).
-  // indices_per_reg = 16 / 8 = 2.
-  // vl=3 means we use 2 registers for indices.
-  SetupVectorState(0b11'010'000, /*vl=*/3);  // SEW=32, LMUL=1
+  // With 64-bit offsets the first index in v3 selects the last word.
+  constexpr int count = kVectorBytes / sizeof(uint64_t);
+  SetupVectorState(0b11'010'000, count + 1);
   SetXRegValue(1, kGoodLsuAddress);
-
-  // Indices: {0, 8, 16}.
-  // Index i=0,1 are in V2. (64-bit: 0, 8)
-  // Index i=2 is in V3. (64-bit: 16)
-  std::vector<uint64_t> index_data_v2 = {0, 8};
-  std::vector<uint64_t> index_data_v3 = {16, 0};
-  SetVRegData(2, index_data_v2);
-  SetVRegData(3, index_data_v3);
-
-  // Memory data.
-  SetMemoryContents(kGoodLsuAddress, kTestData);
+  std::vector<uint64_t> offsets(count);
+  std::vector<uint32_t> data(2 * count + 1);
+  std::vector<uint32_t> expected_v0(kWords);
+  for (int i = 0; i <= count; ++i) {
+    if (i < count) offsets[i] = 8 * i;
+    data[2 * i] = expected_v0[i] = 100 + i;
+  }
+  SetVRegData(2, offsets);
+  SetVRegData(3, std::vector<uint64_t>{8 * count});
+  SetMemoryContents(kGoodLsuAddress, data);
 
   // nf=0 (1 field), element_width=4.
   std::unique_ptr<Instruction> inst = CreateSegmentIndexedLoadInstruction(
@@ -1761,12 +1759,7 @@ TEST_F(CoreIntNPUV2InstructionTest, VlSegmentIndexed_MultipleRegisters_Succeeds)
   inst->Execute(/*context=*/nullptr);
 
   EXPECT_FALSE(was_trap_handler_called_);
-  // Expected v0 elements:
-  // i=0: base + index[0] = base + 0 -> kTestData[0]
-  // i=1: base + index[1] = base + 8 -> kTestData[2]
-  // i=2: base + index[2] = base + 16 -> kTestData[4]
-  std::vector<uint32_t> expected_v0 = {kTestData[0], kTestData[2], kTestData[4],
-                                       0};
+
   EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>(),
               ElementsAreArray(expected_v0));
 }
@@ -1927,7 +1920,7 @@ TEST_F(CoreIntNPUV2InstructionTest, VlStrided_NonWrappingValidRange_Succeeds) {
 
   EXPECT_FALSE(was_trap_handler_called_);
 
-  EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>(),
+  EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>().subspan(0, 4),
               ElementsAreArray(absl::MakeSpan(kTestData).subspan(0, 4)));
 }
 
@@ -1981,7 +1974,7 @@ TEST_F(CoreIntNPUV2InstructionTest, VlUnitStride_ItcmAddress_Succeeds) {
   inst->Execute(/*context=*/nullptr);
   EXPECT_FALSE(was_trap_handler_called_);
 
-  EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>(),
+  EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>().subspan(0, 4),
               ElementsAreArray(absl::MakeSpan(kTestData).subspan(0, 4)));
 }
 
@@ -2002,7 +1995,8 @@ TEST_F(CoreIntNPUV2InstructionTest, Vlm_ItcmAddress_Succeeds) {
 }
 
 TEST_F(CoreIntNPUV2InstructionTest, Vl1r_ItcmAddress_Succeeds) {
-  SetMemoryContents(kItcmAccessAddress, kTestData);
+  auto data = WordOffsets();
+  SetMemoryContents(kItcmAccessAddress, data);
   SetXRegValue(1, kItcmAccessAddress);
 
   std::unique_ptr<Instruction> inst =
@@ -2012,7 +2006,7 @@ TEST_F(CoreIntNPUV2InstructionTest, Vl1r_ItcmAddress_Succeeds) {
   EXPECT_FALSE(was_trap_handler_called_);
 
   EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>(),
-              ElementsAreArray(absl::MakeSpan(kTestData).subspan(0, 4)));
+              ElementsAreArray(data));
 }
 
 TEST_F(CoreIntNPUV2InstructionTest, VlIndexed_ItcmAddress_Succeeds) {
@@ -2028,7 +2022,7 @@ TEST_F(CoreIntNPUV2InstructionTest, VlIndexed_ItcmAddress_Succeeds) {
   inst->Execute(/*context=*/nullptr);
   EXPECT_FALSE(was_trap_handler_called_);
 
-  EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>(),
+  EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>().subspan(0, 4),
               ElementsAreArray(absl::MakeSpan(kTestData).subspan(0, 4)));
 }
 
@@ -2096,7 +2090,7 @@ TEST_F(CoreIntNPUV2InstructionTest, VlUnitStride_ItcmEndAddress_Succeeds) {
   inst->Execute(/*context=*/nullptr);
   EXPECT_FALSE(was_trap_handler_called_);
 
-  EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>(),
+  EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>().subspan(0, 4),
               ElementsAreArray(absl::MakeSpan(kTestData).subspan(0, 4)));
 }
 
@@ -2173,23 +2167,14 @@ TEST_F(CoreIntNPUV2InstructionTest, VlSegment_BoundaryAddress_Traps) {
 
 // Verifies that indexed vector load succeeds with multiple registers.
 TEST_F(CoreIntNPUV2InstructionTest, VlIndexed_MultiRegister_Succeeds) {
-  // SEW=32, vl=5. vlen=16 bytes.
-  // indices: [0, 4, 8, 12, 16]
-  // Register v16 (index) will contain [0, 4, 8, 12]
-  // Register v17 (index) will contain [16, 0, 0, 0]
-  SetupVectorState(0b11010001, /*vl=*/5);  // SEW=32, LMUL=2
-
-  std::vector<uint32_t> indices = {0, 4, 8, 12, 16};
-  SetVRegData<uint32_t>(16, std::vector<uint32_t>{0, 4, 8, 12});
-  SetVRegData<uint32_t>(17, std::vector<uint32_t>{16, 0, 0, 0});
-
+  // SEW=32, LMUL=2. The last index must come from v17.
+  SetupVectorState(0b11010001, kWords + 1);
+  SetVRegData(16, WordOffsets());
+  SetVRegData(17, std::vector<uint32_t>{kVectorBytes});
   SetXRegValue(1, kGoodLsuAddress);
-  // Memory contents at kGoodLsuAddress + indices[i] should be something
-  // distinct.
-  for (int i = 0; i < 5; ++i) {
-    SetMemoryContents(kGoodLsuAddress + indices[i],
-                      static_cast<uint32_t>(100 + i));
-  }
+  std::vector<uint32_t> expected(kWords + 1);
+  for (int i = 0; i <= kWords; ++i) expected[i] = 100 + i;
+  SetMemoryContents(kGoodLsuAddress, expected);
 
   std::unique_ptr<Instruction> inst =
       CreateVlIndexedInstruction(/*index_width=*/4, /*v_index=*/16,
@@ -2198,11 +2183,9 @@ TEST_F(CoreIntNPUV2InstructionTest, VlIndexed_MultiRegister_Succeeds) {
   inst->Execute(/*context=*/nullptr);
   EXPECT_FALSE(was_trap_handler_called_);
 
-  std::vector<uint32_t> expected = {100, 101, 102, 103, 104};
-  EXPECT_THAT(v_regs_[8]->data_buffer()->Get<uint32_t>().subspan(0, 4),
-              ElementsAreArray(expected.begin(), expected.begin() + 4));
-  EXPECT_THAT(v_regs_[9]->data_buffer()->Get<uint32_t>().subspan(0, 1),
-              ElementsAreArray(expected.begin() + 4, expected.end()));
+  EXPECT_THAT(v_regs_[8]->data_buffer()->Get<uint32_t>(),
+              ElementsAreArray(expected.begin(), expected.begin() + kWords));
+  EXPECT_EQ(v_regs_[9]->data_buffer()->Get<uint32_t>(0), expected.back());
 }
 
 // Verifies that strided vector load succeeds with EMUL=64.
@@ -2272,10 +2255,8 @@ TEST_F(CoreIntNPUV2InstructionTest, VlStrided_EmulTooLarge_Traps) {
 // Verifies that whole register load succeeds at the exact memory boundary.
 TEST_F(CoreIntNPUV2InstructionTest, VlRegister_ExactBoundary_Succeeds) {
   // vl1re32.
-  // num_elements = 16 * 1 / 4 = 4.
-  // Access range: [base, base + 16).
-  // Boundary is 0x18000.
-  const uint32_t kBaseAddress = kLsuAccessStartAddress + kLsuAccessLength - 16;
+  const uint32_t kBaseAddress =
+      kLsuAccessStartAddress + kLsuAccessLength - kVectorBytes;
   SetXRegValue(1, kBaseAddress);
 
   std::unique_ptr<Instruction> inst =
@@ -2576,21 +2557,14 @@ TEST_F(CoreIntNPUV2InstructionTest, Jal_NoExecutePermission_Traps) {
 }
 
 TEST_F(CoreIntNPUV2InstructionTest, VsIndexed_MultiRegisterIndices_Succeeds) {
-  // SEW=32, vl=5. vlen=16 bytes.
-  // index_width = 4 (32-bit). indices_per_reg = 16 / 4 = 4.
-  // vl=5 means we use 2 registers for indices.
-  SetupVectorState(0b11010001, /*vl=*/5);  // SEW=32, LMUL=2
-
-  // Indices: {0, 4, 8, 12, 16}.
-  // Index i=0,1,2,3 are in V16.
-  // Index i=4 is in V17.
-  SetVRegData<uint32_t>(16, std::vector<uint32_t>{0, 4, 8, 12});
-  SetVRegData<uint32_t>(17, std::vector<uint32_t>{16, 0, 0, 0});
-
+  // SEW=32, LMUL=2. The last index must come from v17.
+  SetupVectorState(0b11010001, kWords + 1);
+  SetVRegData(16, WordOffsets());
+  SetVRegData(17, std::vector<uint32_t>{kVectorBytes});
   SetXRegValue(1, kGoodLsuAddress);
-  // Source data: v8[0..3]=kTestData[0..3], v9[0]=kTestData[4].
-  SetVRegData<uint32_t>(8, absl::MakeSpan(kTestData).subspan(0, 4));
-  SetVRegData<uint32_t>(9, std::vector<uint32_t>{kTestData[4], 0, 0, 0});
+  auto data = WordOffsets();
+  SetVRegData(8, data);
+  SetVRegData(9, std::vector<uint32_t>{0x12345678});
 
   std::unique_ptr<Instruction> inst = CreateVsIndexedInstruction(
       /*index_width=*/4, /*v_index=*/16, /*v_src=*/8, /*mask_operand=*/nullptr,
@@ -2598,11 +2572,11 @@ TEST_F(CoreIntNPUV2InstructionTest, VsIndexed_MultiRegisterIndices_Succeeds) {
   inst->Execute(/*context=*/nullptr);
   EXPECT_FALSE(was_trap_handler_called_);
 
-  EXPECT_EQ(GetMemoryContents<uint32_t>(kGoodLsuAddress + 0), kTestData[0]);
-  EXPECT_EQ(GetMemoryContents<uint32_t>(kGoodLsuAddress + 4), kTestData[1]);
-  EXPECT_EQ(GetMemoryContents<uint32_t>(kGoodLsuAddress + 8), kTestData[2]);
-  EXPECT_EQ(GetMemoryContents<uint32_t>(kGoodLsuAddress + 12), kTestData[3]);
-  EXPECT_EQ(GetMemoryContents<uint32_t>(kGoodLsuAddress + 16), kTestData[4]);
+  for (int i = 0; i < kWords; ++i) {
+    EXPECT_EQ(GetMemoryContents<uint32_t>(kGoodLsuAddress + 4 * i), data[i]);
+  }
+  EXPECT_EQ(GetMemoryContents<uint32_t>(kGoodLsuAddress + kVectorBytes),
+            0x12345678);
 }
 
 TEST_F(CoreIntNPUV2InstructionTest, VsSegment_Nf1_Succeeds) {
@@ -2647,10 +2621,7 @@ TEST_F(CoreIntNPUV2InstructionTest, VsSegment_LastByteAtBoundary_Succeeds) {
 
 // Verifies that whole register store succeeds at the exact memory boundary.
 TEST_F(CoreIntNPUV2InstructionTest, VsRegister_AtExactBoundary_Succeeds) {
-  // VsRegister with num_regs=1 stores 2 elements of 8 bytes = 16 bytes.
-  // LSU range is [0x10000, 0x18000).
-  uint32_t boundary = kLsuAccessStartAddress + kLsuAccessLength;
-  uint32_t base = boundary - 16;
+  uint32_t base = kLsuAccessStartAddress + kLsuAccessLength - kVectorBytes;
   SetXRegValue(1, base);
 
   std::unique_ptr<Instruction> inst =
@@ -2792,21 +2763,12 @@ TEST_F(CoreIntNPUV2InstructionTest, VsRegister_LastElementInvalid_Traps) {
 // Verifies that VsSegmentIndexed traps when indices_per_reg is incorrectly
 // calculated. This catches a mutant where indices_per_reg is incremented by 1.
 TEST_F(CoreIntNPUV2InstructionTest, VsSegmentIndexed_IndicesPerReg_Traps) {
-  // SEW=32, vl=5. vlen=16 bytes.
-  // index_width = 4 (32-bit). indices_per_reg = 16 / 4 = 4.
-  SetupVectorState(0b11'010'000, /*vl=*/5);  // SEW=32, LMUL=1
+  SetupVectorState(0b11010001, kWords + 1);
   uint32_t base = kGoodLsuAddress;
   SetXRegValue(1, base);
-
-  // V16[0..3] are valid indices.
-  SetVRegData<uint32_t>(16, std::vector<uint32_t>{0, 4, 8, 12});
-  // V17[0] is an invalid index for i=4.
+  SetVRegData(16, WordOffsets());
   uint32_t invalid_addr = kBadLsuAddress;
-  SetVRegData<uint32_t>(17,
-                        std::vector<uint32_t>{invalid_addr - base, 0, 0, 0});
-
-  // If indices_per_reg is 4: i=4 uses V17[0] -> invalid_addr -> TRAPS.
-  // If indices_per_reg is 5: i=4 uses V16[4] -> out of bounds.
+  SetVRegData(17, std::vector<uint32_t>{invalid_addr - base});
   std::unique_ptr<Instruction> inst = CreateVsSegmentIndexedInstruction(
       /*nf_value=*/0, /*element_width=*/4, /*index_width=*/4,
       /*v_src_start=*/8, /*v_index_start=*/16, /*mask_operand=*/nullptr,
@@ -2887,7 +2849,7 @@ TEST_F(CoreIntNPUV2InstructionTest, VlStrided_NegativeStride_Succeeds) {
   // Values: kTestData[3], [2], [1], [0]
   std::vector<uint32_t> expected = {kTestData[3], kTestData[2], kTestData[1],
                                     kTestData[0]};
-  EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>(),
+  EXPECT_THAT(v_regs_[0]->data_buffer()->Get<uint32_t>().subspan(0, 4),
               ElementsAreArray(expected));
 }
 

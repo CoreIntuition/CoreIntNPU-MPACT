@@ -21,6 +21,12 @@
 cmake_minimum_required(VERSION 3.26)
 project(CoreIntNPU_MPACT LANGUAGES C CXX)
 
+set(COREINTNPU_MPACT_VLEN "128" CACHE STRING "Vector register width in bits")
+set_property(CACHE COREINTNPU_MPACT_VLEN PROPERTY STRINGS 128 256)
+if(NOT COREINTNPU_MPACT_VLEN MATCHES "^(128|256)$")
+  message(FATAL_ERROR "COREINTNPU_MPACT_VLEN must be 128 or 256")
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -518,6 +524,8 @@ target_include_directories(coreintnpu_sim_base PUBLIC
   "${CMAKE_BINARY_DIR}/gen"
 )
 target_link_libraries(coreintnpu_sim_base PUBLIC coreintnpu_mpact_riscv_lib)
+target_compile_definitions(coreintnpu_sim_base PUBLIC
+  COREINTNPU_MPACT_VLEN=${COREINTNPU_MPACT_VLEN})
 target_compile_options(coreintnpu_sim_base PRIVATE -O3 -DNDEBUG -w)
 
 # V2 / M3 / M4 ISA & bin_fmt decoders
@@ -673,6 +681,11 @@ endif()
 # standalone CMake test suite because it requires an external SystemVerilog /
 # Verilator svdpi.h header (external/svdpi_h_file/file/svdpi.h).
 if(COREINTNPU_MPACT_BUILD_TESTS)
+  # Dependencies force BUILD_TESTING off in the cache on reconfiguration.
+  enable_testing()
+  add_test(NAME patch_and_prepare_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch_and_prepare_test.py")
+
   _coreintnpu_download_cached(
     "https://github.com/google/googletest/releases/download/v1.17.0/googletest-1.17.0.tar.gz"
     "googletest-1.17.0.tar.gz" "65fab701d9829d38cb77c14acdc431d2108bfdbf8979e40eb8ae567edf10b27c" _GTEST_ARCHIVE)
