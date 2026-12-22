@@ -14,6 +14,7 @@
 // limitations under the License.
 
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -21,12 +22,30 @@
 #include "sim/cosim/coreintnpu_cosim_dpi.h"
 #include "sim/test/align_test_generated.h"
 #include "sim/test/frm_test_generated.h"
+#include "googlemock/include/gmock/gmock.h"
 #include "googletest/include/gtest/gtest.h"
+#include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
+#include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "external/svdpi_h_file/file/svdpi.h"
 
 namespace {
+
+constexpr uint32_t kUnwrittenSentinel = 0xdead'beefu;
+
+// Reads the architectural cosim register `name` via the C DPI API.
+absl::StatusOr<uint32_t> ReadCosimRegister(const char* /*absl_nonnull*/ name) {
+  uint32_t actual = kUnwrittenSentinel;
+  if (mpact_get_register(name, &actual) != 0) {
+    return absl::InternalError(
+        absl::StrCat("mpact_get_register failed for ", name));
+  }
+  return actual;
+}
 
 constexpr uint32_t kLoadImmediateToX5 = 0b11011110101011011011'00101'0110111;
 constexpr uint32_t kFmvX5ToF5 = 0b1111000'00000'00101'000'00101'1010011;
@@ -40,6 +59,15 @@ constexpr uint32_t kExpectedX5Value = 0xdeadbeef;
 constexpr uint32_t kNopInstruction = 0x00000013;  // x0 = x0 + 0 (nop)
 constexpr uint32_t kMpause = 0b000'0100'00000'00000'000'00000'111'0011;
 constexpr uint32_t kStoreX1ToX2 = 0b0000000'00001'00010'010'00000'0100011;
+constexpr uint32_t kStoreX2ToX1 = 0b0000000'00010'00001'010'00000'0100011;
+constexpr uint32_t kLoadX3FromX1 = 0b000000000000'00001'010'00011'0000011;
+constexpr uint32_t kInstructionBytes = 4;
+constexpr uint32_t kDefaultItcmLength = 0x1000;
+constexpr uint32_t kTrapHandlerAddress = 0x800;
+constexpr uint32_t kMcauseInstructionAccessFault = 1u;
+constexpr uint32_t kMcauseLoadAccessFault = 5u;
+constexpr uint32_t kMcauseStoreAccessFault = 7u;
+constexpr uint32_t kInvalidPermission = 8u;
 
 class CosimFixture : public ::testing::Test {
  public:
@@ -207,28 +235,41 @@ TEST_F(CosimFixture, GetPcWithM3Config) {
   EXPECT_EQ(pc_value, test_itcm_start_address + 4);
 }
 
-// Verify that configuring ITCM does not affect DTCM.
-TEST_F(CosimFixture, TestDtcmAccessAfterCustomItcmConfig) {
-  uint32_t test_itcm_start_address = 0x4000;
+// Explicit configuration replaces the default memory map. Additional
+// load/store ranges must be installed with mpact_add_load_store_range().
+TEST_F(CosimFixture, CustomConfigDoesNotRetainDefaultDtcm) {
+  constexpr uint32_t kTestItcmStartAddress = 0x4000;
+  constexpr uint32_t kDefaultDtcmAddress = 0x10000;
+  constexpr uint32_t kDefaultDtcmLength = 0x8000;
+  constexpr uint32_t kTestPayload = 0x0123'4567u;
   sim_config_t config_data = {
-      .itcm_start_address = test_itcm_start_address,
-      .itcm_length = 0x1000,
-      .initial_misa_value = 0x40201120,
+      .itcm_start_address = kTestItcmStartAddress,
+      .itcm_length = kDefaultItcmLength,
+      .initial_misa_value = 0x4020'1120u,
+      .architecture = kCoreIntNPUV2,
   };
-  config_data.architecture = kCoreIntNPUV2;
-  EXPECT_EQ(mpact_config(&config_data), 0);
+  ASSERT_EQ(mpact_config(&config_data), 0);
+  ASSERT_EQ(mpact_set_register("mtvec", kTrapHandlerAddress), 0);
 
-  // Try to write to the default DTCM address (0x10000).
-  // This should work if DTCM was not moved.
-  uint32_t pc_value = 0;
-  ASSERT_EQ(mpact_set_register("x1", 0x01234567), 0);
-  ASSERT_EQ(mpact_set_register("x2", 0x10000), 0);
+  // Storing to the old default DTCM must trap because only custom ITCM was
+  // configured.
+  ASSERT_EQ(mpact_set_register("x1", kTestPayload), 0);
+  ASSERT_EQ(mpact_set_register("x2", kDefaultDtcmAddress), 0);
   ASSERT_EQ(mpact_step_wrapper(kStoreX1ToX2), 0);
-  ASSERT_EQ(mpact_get_register("pc", &pc_value), 0);
+  EXPECT_THAT(ReadCosimRegister("pc"),
+              ::absl_testing::IsOkAndHolds(kTrapHandlerAddress));
+  EXPECT_THAT(ReadCosimRegister("mcause"),
+              ::absl_testing::IsOkAndHolds(kMcauseStoreAccessFault));
 
-  // The program counter will only go to the next instruction if the store
-  // instruction didn't trigger a trap.
-  EXPECT_EQ(pc_value, test_itcm_start_address + 4);
+  // Registering DTCM explicitly allows the store to retire normally.
+  ASSERT_EQ(mpact_add_load_store_range(kDefaultDtcmAddress, kDefaultDtcmLength),
+            0);
+  ASSERT_EQ(mpact_set_register("pc", kTestItcmStartAddress), 0);
+  ASSERT_EQ(mpact_set_register("x2", kDefaultDtcmAddress), 0);
+  ASSERT_EQ(mpact_step_wrapper(kStoreX1ToX2), 0);
+  EXPECT_THAT(
+      ReadCosimRegister("pc"),
+      ::absl_testing::IsOkAndHolds(kTestItcmStartAddress + kInstructionBytes));
 }
 
 // Without calling mpact_config(), the simulator should use the default
@@ -245,35 +286,66 @@ TEST_F(CosimFixture, TestDtcmWriteWithLazyInitialization) {
   EXPECT_EQ(pc_value, 4);
 }
 
-// Verifies that the simulator architecture configuration (V2 vs M3) is
-// correctly set and observable via the DPI. This test satisfies mutation
-// testing requirements by ensuring that changes to the architecture assignment
-// logic are detected.
-TEST_F(CosimFixture, ArchitectureDifferentiation) {
-  coreintnpu_architecture_t arch = kCoreIntNPUM3;  // Initialize to wrong value.
+TEST_F(CosimFixture, DefaultArchitectureIsV2) {
+  coreintnpu_architecture_t arch = kCoreIntNPUM3;  // Seed wrong value.
 
-  // Default architecture is V2.
-  EXPECT_EQ(mpact_get_architecture(&arch), 0);
+  ASSERT_EQ(mpact_get_architecture(&arch), 0);
+
   EXPECT_EQ(arch, kCoreIntNPUV2);
+}
 
-  // Configure for M3.
+struct ArchitectureConfigCase {
+  const char* name;
+  coreintnpu_architecture_t architecture;
+  coreintnpu_architecture_t sentinel_architecture;
+};
+
+class CosimArchitectureConfigTest
+    : public CosimFixture,
+      public ::testing::WithParamInterface<ArchitectureConfigCase> {};
+
+// Verifies that each supported architecture (V2/M3/M4) can be configured,
+// queried via DPI, and stepped cleanly.
+TEST_P(CosimArchitectureConfigTest, ConfiguresAndStepsExpectedArchitecture) {
+  const ArchitectureConfigCase& test_case = GetParam();
   sim_config_t config_data = {
       .itcm_start_address = 0x0,
       .itcm_length = 0x10000,
-      .architecture = kCoreIntNPUM3,
+      .initial_misa_value = 0,
+      .architecture = test_case.architecture,
   };
-  EXPECT_EQ(mpact_config(&config_data), 0);
-  EXPECT_EQ(mpact_get_architecture(&arch), 0);
-  EXPECT_EQ(arch, kCoreIntNPUM3);
+  coreintnpu_architecture_t arch = test_case.sentinel_architecture;
 
-  // Configure back to V2.
-  mpact_fini();
-  mpact_init();
-  config_data.architecture = kCoreIntNPUV2;
-  EXPECT_EQ(mpact_config(&config_data), 0);
-  EXPECT_EQ(mpact_get_architecture(&arch), 0);
-  EXPECT_EQ(arch, kCoreIntNPUV2);
+  ASSERT_EQ(mpact_config(&config_data), 0);
+  ASSERT_EQ(mpact_get_architecture(&arch), 0);
+  ASSERT_EQ(mpact_step_wrapper(kNopInstruction), 0);
+
+  EXPECT_EQ(arch, test_case.architecture);
+  EXPECT_THAT(ReadCosimRegister("pc"),
+              ::absl_testing::IsOkAndHolds(kInstructionBytes));
 }
+
+INSTANTIATE_TEST_SUITE_P(
+    AllArchitectures, CosimArchitectureConfigTest,
+    ::testing::Values(
+        ArchitectureConfigCase{
+            .name = "V2",
+            .architecture = kCoreIntNPUV2,
+            .sentinel_architecture = kCoreIntNPUM3,
+        },
+        ArchitectureConfigCase{
+            .name = "M3",
+            .architecture = kCoreIntNPUM3,
+            .sentinel_architecture = kCoreIntNPUV2,
+        },
+        ArchitectureConfigCase{
+            .name = "M4",
+            .architecture = kCoreIntNPUM4,
+            .sentinel_architecture = kCoreIntNPUV2,
+        }),
+    [](const ::testing::TestParamInfo<ArchitectureConfigCase>& info) {
+      return std::string(info.param.name);
+    });
 
 TEST_F(CosimFixture, LoadProgramTest) {
   // Use the same ELF as the simulator tests.
@@ -394,5 +466,572 @@ TEST_F(CosimFixture, FrmTest) {
   }
   FAIL() << "Test did not exit. final pc: "
          << absl::StrFormat("0x%08x", pc_value);
+}
+
+TEST_F(CosimFixture, ResetPreservesCustomConfigAndResetsRegisters) {
+  constexpr uint32_t kCustomItcmStart = 0x4000;
+  constexpr uint32_t kCustomMisa = 0x4020'1121u;
+  constexpr uint32_t kDirtyGprPayload = 0xabcd'ef01u;
+  sim_config_t config_data = {
+      .itcm_start_address = kCustomItcmStart,
+      .itcm_length = kDefaultItcmLength,
+      .initial_misa_value = kCustomMisa,
+      .architecture = kCoreIntNPUM4,
+  };
+  ASSERT_EQ(mpact_config(&config_data), 0);
+  ASSERT_EQ(mpact_set_register("x5", kDirtyGprPayload), 0);
+  ASSERT_EQ(mpact_step_wrapper(kNopInstruction), 0);
+
+  ASSERT_EQ(mpact_reset(), 0);
+
+  coreintnpu_architecture_t architecture = kCoreIntNPUV2;
+  ASSERT_EQ(mpact_get_architecture(&architecture), 0);
+  EXPECT_EQ(architecture, kCoreIntNPUM4);
+  EXPECT_THAT(ReadCosimRegister("misa"),
+              ::absl_testing::IsOkAndHolds(kCustomMisa));
+  EXPECT_THAT(ReadCosimRegister("pc"),
+              ::absl_testing::IsOkAndHolds(kCustomItcmStart));
+  EXPECT_THAT(ReadCosimRegister("x5"), ::absl_testing::IsOkAndHolds(0u));
+}
+
+TEST_F(CosimFixture, ResetClearsMappedRamToZero) {
+  constexpr uint32_t kCustomItcmStart = 0x4000;
+  constexpr uint32_t kLoadStoreBase = 0x20000;
+  constexpr uint32_t kLoadStoreSize = 0x100;
+  constexpr uint32_t kTestWordPayload = 0x1234'5678u;
+  sim_config_t config_data = {
+      .itcm_start_address = kCustomItcmStart,
+      .itcm_length = kDefaultItcmLength,
+      .initial_misa_value = 0x4020'1121u,
+      .architecture = kCoreIntNPUM4,
+  };
+  ASSERT_EQ(mpact_config(&config_data), 0);
+  ASSERT_EQ(mpact_add_load_store_range(kLoadStoreBase, kLoadStoreSize), 0);
+  ASSERT_EQ(mpact_set_register("x1", kLoadStoreBase), 0);
+  ASSERT_EQ(mpact_set_register("x2", kTestWordPayload), 0);
+  ASSERT_EQ(mpact_step_wrapper(kStoreX2ToX1), 0);
+
+  ASSERT_EQ(mpact_reset(), 0);
+  ASSERT_EQ(mpact_set_register("x1", kLoadStoreBase), 0);
+  ASSERT_EQ(mpact_step_wrapper(kLoadX3FromX1), 0);
+
+  EXPECT_THAT(ReadCosimRegister("x3"), ::absl_testing::IsOkAndHolds(0u));
+  EXPECT_THAT(
+      ReadCosimRegister("pc"),
+      ::absl_testing::IsOkAndHolds(kCustomItcmStart + kInstructionBytes));
+}
+
+TEST_F(CosimFixture, ResetPreservesCustomLoadStoreRangeWriteAndRead) {
+  constexpr uint32_t kCustomItcmStart = 0x4000;
+  constexpr uint32_t kLoadStoreBase = 0x20000;
+  constexpr uint32_t kLoadStoreSize = 0x100;
+  constexpr uint32_t kTestWordPayload = 0x1234'5678u;
+  sim_config_t config_data = {
+      .itcm_start_address = kCustomItcmStart,
+      .itcm_length = kDefaultItcmLength,
+      .initial_misa_value = 0x4020'1121u,
+      .architecture = kCoreIntNPUM4,
+  };
+  ASSERT_EQ(mpact_config(&config_data), 0);
+  ASSERT_EQ(mpact_add_load_store_range(kLoadStoreBase, kLoadStoreSize), 0);
+
+  ASSERT_EQ(mpact_reset(), 0);
+  ASSERT_EQ(mpact_set_register("x1", kLoadStoreBase), 0);
+  ASSERT_EQ(mpact_set_register("x2", kTestWordPayload), 0);
+  ASSERT_EQ(mpact_step_wrapper(kStoreX2ToX1), 0);
+  ASSERT_EQ(mpact_step_wrapper(kLoadX3FromX1), 0);
+
+  EXPECT_THAT(ReadCosimRegister("x3"),
+              ::absl_testing::IsOkAndHolds(kTestWordPayload));
+  EXPECT_THAT(
+      ReadCosimRegister("pc"),
+      ::absl_testing::IsOkAndHolds(kCustomItcmStart + 2 * kInstructionBytes));
+}
+
+TEST_F(CosimFixture, ResetPreservesClearedMemoryRegions) {
+  sim_config_t config_data = {
+      .itcm_start_address = 0x4000,
+      .itcm_length = kDefaultItcmLength,
+      .initial_misa_value = 0x4020'1121u,
+      .architecture = kCoreIntNPUM4,
+  };
+  ASSERT_EQ(mpact_config(&config_data), 0);
+  ASSERT_EQ(mpact_clear_memory_regions(), 0);
+
+  ASSERT_EQ(mpact_reset(), 0);
+  ASSERT_EQ(mpact_set_register("mtvec", kTrapHandlerAddress), 0);
+  ASSERT_EQ(mpact_step_wrapper(kNopInstruction), 0);
+
+  EXPECT_THAT(ReadCosimRegister("pc"),
+              ::absl_testing::IsOkAndHolds(kTrapHandlerAddress));
+  EXPECT_THAT(ReadCosimRegister("mcause"),
+              ::absl_testing::IsOkAndHolds(kMcauseInstructionAccessFault));
+}
+
+TEST_F(CosimFixture, ResetHandlesUninitializedAndNullState) {
+  ASSERT_EQ(mpact_fini(), 0);
+  EXPECT_NE(mpact_reset(), 0);
+
+  ASSERT_EQ(mpact_init(), 0);
+  EXPECT_EQ(mpact_reset(), 0);
+
+  // Reset before configuration must leave the handle configurable.
+  constexpr uint32_t kCustomItcmStart = 0x2000;
+  sim_config_t config_data = {
+      .itcm_start_address = kCustomItcmStart,
+      .itcm_length = kDefaultItcmLength,
+      .initial_misa_value = 0,
+      .architecture = kCoreIntNPUM3,
+  };
+  ASSERT_EQ(mpact_config(&config_data), 0);
+  EXPECT_THAT(ReadCosimRegister("pc"),
+              ::absl_testing::IsOkAndHolds(kCustomItcmStart));
+}
+
+constexpr uint32_t kPermissionReadExecute =
+    kMpactMemoryPermissionRead | kMpactMemoryPermissionExecute;
+constexpr uint32_t kPermissionReadWrite =
+    kMpactMemoryPermissionRead | kMpactMemoryPermissionWrite;
+constexpr uint32_t kPermissionReadWriteExecute =
+    kPermissionReadWrite | kMpactMemoryPermissionExecute;
+
+TEST_F(CosimFixture,
+       ClearMemoryRegionsInvalidatesDecodeCacheAndRemovesExecutePermission) {
+  sim_config_t config_data = {
+      .itcm_start_address = 0,
+      .itcm_length = kDefaultItcmLength,
+      .initial_misa_value = 0,
+      .architecture = kCoreIntNPUM4,
+  };
+  ASSERT_EQ(mpact_config(&config_data), 0);
+  // Warm the decode cache at PC=0 before clearing permissions.
+  ASSERT_EQ(mpact_step_wrapper(kNopInstruction), 0);
+  ASSERT_THAT(ReadCosimRegister("pc"),
+              ::absl_testing::IsOkAndHolds(kInstructionBytes));
+
+  ASSERT_EQ(mpact_clear_memory_regions(), 0);
+  ASSERT_EQ(mpact_set_register("mtvec", kTrapHandlerAddress), 0);
+  ASSERT_EQ(mpact_set_register("pc", 0), 0);
+  ASSERT_EQ(mpact_step_wrapper(kNopInstruction), 0);
+
+  EXPECT_THAT(ReadCosimRegister("pc"),
+              ::absl_testing::IsOkAndHolds(kTrapHandlerAddress));
+  EXPECT_THAT(ReadCosimRegister("mcause"),
+              ::absl_testing::IsOkAndHolds(kMcauseInstructionAccessFault));
+}
+
+TEST_F(CosimFixture, ReadExecuteRegionAllowsFetchAndLoadAndRejectsStore) {
+  constexpr uint32_t kRxDataAddress = 0x100;
+  constexpr uint32_t kTestWordPayload = 0x1234'5678u;
+  sim_config_t config_data = {
+      .itcm_start_address = 0,
+      .itcm_length = kDefaultItcmLength,
+      .initial_misa_value = 0,
+      .architecture = kCoreIntNPUM4,
+  };
+  ASSERT_EQ(mpact_config(&config_data), 0);
+  ASSERT_EQ(mpact_clear_memory_regions(), 0);
+  ASSERT_EQ(
+      mpact_add_memory_region(0, kDefaultItcmLength, kPermissionReadExecute),
+      0);
+  ASSERT_EQ(mpact_set_register("mtvec", kTrapHandlerAddress), 0);
+  ASSERT_EQ(mpact_set_register("x1", kRxDataAddress), 0);
+  ASSERT_EQ(mpact_set_register("x2", kTestWordPayload), 0);
+
+  // When fetching and loading from RX, PC advances to the next instruction.
+  ASSERT_EQ(mpact_step_wrapper(kLoadX3FromX1), 0);
+  EXPECT_THAT(ReadCosimRegister("pc"),
+              ::absl_testing::IsOkAndHolds(kInstructionBytes));
+
+  // When storing to RX at the next PC slot, the simulator traps.
+  ASSERT_EQ(mpact_step_wrapper(kStoreX2ToX1), 0);
+  EXPECT_THAT(ReadCosimRegister("pc"),
+              ::absl_testing::IsOkAndHolds(kTrapHandlerAddress));
+  EXPECT_THAT(ReadCosimRegister("mcause"),
+              ::absl_testing::IsOkAndHolds(kMcauseStoreAccessFault));
+}
+
+TEST_F(CosimFixture, ReadWriteRegionAllowsStoreAndLoadAndRejectsFetch) {
+  constexpr uint32_t kRwRegionStart = 0x1000;
+  constexpr uint32_t kTestWordPayload = 0x1234'5678u;
+  sim_config_t config_data = {
+      .itcm_start_address = 0,
+      .itcm_length = kDefaultItcmLength,
+      .initial_misa_value = 0,
+      .architecture = kCoreIntNPUM4,
+  };
+  ASSERT_EQ(mpact_config(&config_data), 0);
+  ASSERT_EQ(mpact_clear_memory_regions(), 0);
+  ASSERT_EQ(
+      mpact_add_memory_region(0, kDefaultItcmLength, kPermissionReadExecute),
+      0);
+  ASSERT_EQ(mpact_add_memory_region(kRwRegionStart, kDefaultItcmLength,
+                                    kPermissionReadWrite),
+            0);
+  ASSERT_EQ(mpact_set_register("mtvec", kTrapHandlerAddress), 0);
+  ASSERT_EQ(mpact_set_register("x1", kRwRegionStart), 0);
+  ASSERT_EQ(mpact_set_register("x2", kTestWordPayload), 0);
+
+  // When storing and loading within RW, the written payload is read back.
+  ASSERT_EQ(mpact_step_wrapper(kStoreX2ToX1), 0);
+  ASSERT_EQ(mpact_step_wrapper(kLoadX3FromX1), 0);
+  EXPECT_THAT(ReadCosimRegister("x3"),
+              ::absl_testing::IsOkAndHolds(kTestWordPayload));
+
+  // When fetching an instruction from RW, instruction access faults.
+  ASSERT_EQ(mpact_set_register("pc", kRwRegionStart), 0);
+  ASSERT_EQ(mpact_step_wrapper(kNopInstruction), 0);
+  EXPECT_THAT(ReadCosimRegister("pc"),
+              ::absl_testing::IsOkAndHolds(kTrapHandlerAddress));
+  EXPECT_THAT(ReadCosimRegister("mcause"),
+              ::absl_testing::IsOkAndHolds(kMcauseInstructionAccessFault));
+}
+
+TEST_F(CosimFixture, ReadOnlyRegionAllowsLoadAndRejectsStoreAndFetch) {
+  constexpr uint32_t kReadOnlyRegionStart = 0x3000;
+  constexpr uint32_t kTestWordPayload = 0x1234'5678u;
+  sim_config_t config_data = {
+      .itcm_start_address = 0,
+      .itcm_length = kDefaultItcmLength,
+      .initial_misa_value = 0,
+      .architecture = kCoreIntNPUM4,
+  };
+  ASSERT_EQ(mpact_config(&config_data), 0);
+  ASSERT_EQ(mpact_clear_memory_regions(), 0);
+  ASSERT_EQ(
+      mpact_add_memory_region(0, kDefaultItcmLength, kPermissionReadExecute),
+      0);
+  ASSERT_EQ(mpact_add_memory_region(kReadOnlyRegionStart, kDefaultItcmLength,
+                                    kMpactMemoryPermissionRead),
+            0);
+  ASSERT_EQ(mpact_set_register("mtvec", kTrapHandlerAddress), 0);
+  ASSERT_EQ(mpact_set_register("x1", kReadOnlyRegionStart), 0);
+  ASSERT_EQ(mpact_set_register("x2", kTestWordPayload), 0);
+
+  // When loading from a read-only region, PC advances normally.
+  ASSERT_EQ(mpact_step_wrapper(kLoadX3FromX1), 0);
+  EXPECT_THAT(ReadCosimRegister("pc"),
+              ::absl_testing::IsOkAndHolds(kInstructionBytes));
+
+  // When storing to a read-only region, store access faults.
+  ASSERT_EQ(mpact_step_wrapper(kStoreX2ToX1), 0);
+  EXPECT_THAT(ReadCosimRegister("mcause"),
+              ::absl_testing::IsOkAndHolds(kMcauseStoreAccessFault));
+
+  // When fetching from a read-only region, instruction access faults.
+  ASSERT_EQ(mpact_set_register("pc", kReadOnlyRegionStart), 0);
+  ASSERT_EQ(mpact_step_wrapper(kNopInstruction), 0);
+  EXPECT_THAT(ReadCosimRegister("mcause"),
+              ::absl_testing::IsOkAndHolds(kMcauseInstructionAccessFault));
+}
+
+TEST_F(CosimFixture, DenyRegionPrecedesBroaderRwxRegionInInsertionOrder) {
+  constexpr uint32_t kDenyAndRwxRegionStart = 0x2000;
+  constexpr uint32_t kDenyPrefixLength = 0x100;
+  constexpr uint32_t kAllowedRwxAddress =
+      kDenyAndRwxRegionStart + kDenyPrefixLength;
+  constexpr uint32_t kRwxDataOffset = 0x100;
+  constexpr uint32_t kTestWordPayload = 0x1234'5678u;
+  sim_config_t config_data = {
+      .itcm_start_address = 0,
+      .itcm_length = kDefaultItcmLength,
+      .initial_misa_value = 0,
+      .architecture = kCoreIntNPUM4,
+  };
+  ASSERT_EQ(mpact_config(&config_data), 0);
+  ASSERT_EQ(mpact_clear_memory_regions(), 0);
+  ASSERT_EQ(
+      mpact_add_memory_region(0, kDefaultItcmLength, kPermissionReadExecute),
+      0);
+  ASSERT_EQ(mpact_add_memory_region(kDenyAndRwxRegionStart, kDenyPrefixLength,
+                                    kMpactMemoryPermissionNone),
+            0);
+  ASSERT_EQ(mpact_add_memory_region(kDenyAndRwxRegionStart, kDefaultItcmLength,
+                                    kPermissionReadWriteExecute),
+            0);
+  ASSERT_EQ(mpact_set_register("mtvec", kTrapHandlerAddress), 0);
+
+  // Uses distinct RX PC slots because each mpact_step overwrites the decoded
+  // word in memory without invalidating the decode cache.
+  ASSERT_EQ(mpact_set_register("pc", 0), 0);
+  ASSERT_EQ(mpact_set_register("x1", kDenyAndRwxRegionStart), 0);
+  ASSERT_EQ(mpact_step_wrapper(kLoadX3FromX1), 0);
+  EXPECT_THAT(ReadCosimRegister("mcause"),
+              ::absl_testing::IsOkAndHolds(kMcauseLoadAccessFault));
+
+  ASSERT_EQ(mpact_set_register("pc", kInstructionBytes), 0);
+  ASSERT_EQ(mpact_set_register("x2", kTestWordPayload), 0);
+  ASSERT_EQ(mpact_step_wrapper(kStoreX2ToX1), 0);
+  EXPECT_THAT(ReadCosimRegister("mcause"),
+              ::absl_testing::IsOkAndHolds(kMcauseStoreAccessFault));
+
+  ASSERT_EQ(mpact_set_register("pc", kDenyAndRwxRegionStart), 0);
+  ASSERT_EQ(mpact_step_wrapper(kNopInstruction), 0);
+  EXPECT_THAT(ReadCosimRegister("mcause"),
+              ::absl_testing::IsOkAndHolds(kMcauseInstructionAccessFault));
+
+  // Trailing RWX range after the denied prefix permits fetch, store, and load.
+  ASSERT_EQ(mpact_set_register("pc", kAllowedRwxAddress), 0);
+  ASSERT_EQ(mpact_set_register("x1", kAllowedRwxAddress + kRwxDataOffset), 0);
+  ASSERT_EQ(mpact_set_register("x2", kTestWordPayload), 0);
+  ASSERT_EQ(mpact_step_wrapper(kStoreX2ToX1), 0);
+  ASSERT_EQ(mpact_step_wrapper(kLoadX3FromX1), 0);
+  EXPECT_THAT(ReadCosimRegister("x3"),
+              ::absl_testing::IsOkAndHolds(kTestWordPayload));
+  EXPECT_THAT(
+      ReadCosimRegister("pc"),
+      ::absl_testing::IsOkAndHolds(kAllowedRwxAddress + 2 * kInstructionBytes));
+}
+
+TEST_F(CosimFixture, ResetPreservesDenyBeforeAllowMemoryRegions) {
+  constexpr uint32_t kDenyAndRwxRegionStart = 0x2000;
+  constexpr uint32_t kDenyPrefixLength = 0x100;
+  constexpr uint32_t kAllowedRwxAddress =
+      kDenyAndRwxRegionStart + kDenyPrefixLength;
+  constexpr uint32_t kRwxDataOffset = 0x100;
+  constexpr uint32_t kTestWordPayload = 0x1234'5678u;
+  sim_config_t config_data = {
+      .itcm_start_address = 0,
+      .itcm_length = kDefaultItcmLength,
+      .initial_misa_value = 0,
+      .architecture = kCoreIntNPUM4,
+  };
+  ASSERT_EQ(mpact_config(&config_data), 0);
+  ASSERT_EQ(mpact_clear_memory_regions(), 0);
+  ASSERT_EQ(
+      mpact_add_memory_region(0, kDefaultItcmLength, kPermissionReadExecute),
+      0);
+  ASSERT_EQ(mpact_add_memory_region(kDenyAndRwxRegionStart, kDenyPrefixLength,
+                                    kMpactMemoryPermissionNone),
+            0);
+  ASSERT_EQ(mpact_add_memory_region(kDenyAndRwxRegionStart, kDefaultItcmLength,
+                                    kPermissionReadWriteExecute),
+            0);
+
+  ASSERT_EQ(mpact_reset(), 0);
+  ASSERT_EQ(mpact_set_register("mtvec", kTrapHandlerAddress), 0);
+
+  ASSERT_EQ(mpact_set_register("pc", 0), 0);
+  ASSERT_EQ(mpact_set_register("x1", kDenyAndRwxRegionStart), 0);
+  ASSERT_EQ(mpact_step_wrapper(kLoadX3FromX1), 0);
+  EXPECT_THAT(ReadCosimRegister("mcause"),
+              ::absl_testing::IsOkAndHolds(kMcauseLoadAccessFault));
+
+  ASSERT_EQ(mpact_set_register("pc", kInstructionBytes), 0);
+  ASSERT_EQ(mpact_set_register("x2", kTestWordPayload), 0);
+  ASSERT_EQ(mpact_step_wrapper(kStoreX2ToX1), 0);
+  EXPECT_THAT(ReadCosimRegister("mcause"),
+              ::absl_testing::IsOkAndHolds(kMcauseStoreAccessFault));
+
+  ASSERT_EQ(mpact_set_register("pc", kDenyAndRwxRegionStart), 0);
+  ASSERT_EQ(mpact_step_wrapper(kNopInstruction), 0);
+  EXPECT_THAT(ReadCosimRegister("mcause"),
+              ::absl_testing::IsOkAndHolds(kMcauseInstructionAccessFault));
+
+  ASSERT_EQ(mpact_set_register("pc", kAllowedRwxAddress), 0);
+  ASSERT_EQ(mpact_set_register("x1", kAllowedRwxAddress + kRwxDataOffset), 0);
+  ASSERT_EQ(mpact_set_register("x2", kTestWordPayload), 0);
+  ASSERT_EQ(mpact_step_wrapper(kStoreX2ToX1), 0);
+  ASSERT_EQ(mpact_step_wrapper(kLoadX3FromX1), 0);
+  EXPECT_THAT(ReadCosimRegister("x3"),
+              ::absl_testing::IsOkAndHolds(kTestWordPayload));
+  EXPECT_THAT(
+      ReadCosimRegister("pc"),
+      ::absl_testing::IsOkAndHolds(kAllowedRwxAddress + 2 * kInstructionBytes));
+}
+
+TEST_F(CosimFixture, RejectMemoryRegionCallsWithoutHandle) {
+  constexpr uint32_t kTestRegionBase = 0x1000;
+  ASSERT_EQ(mpact_fini(), 0);
+
+  EXPECT_NE(mpact_clear_memory_regions(), 0);
+  EXPECT_NE(mpact_add_memory_region(kTestRegionBase, kInstructionBytes,
+                                    kMpactMemoryPermissionRead),
+            0);
+  EXPECT_NE(mpact_add_load_store_range(kTestRegionBase, kInstructionBytes), 0);
+}
+
+TEST_F(CosimFixture, RejectMemoryRegionCallsBeforeConfig) {
+  constexpr uint32_t kTestRegionBase = 0x1000;
+
+  EXPECT_NE(mpact_clear_memory_regions(), 0);
+  EXPECT_NE(mpact_add_memory_region(kTestRegionBase, kInstructionBytes,
+                                    kMpactMemoryPermissionRead),
+            0);
+  EXPECT_NE(mpact_add_load_store_range(kTestRegionBase, kInstructionBytes), 0);
+}
+
+struct InvalidConfigCase {
+  const char* name;
+  uint32_t itcm_start_address;
+  uint32_t itcm_length;
+  uint32_t raw_architecture;
+};
+
+sim_config_t MakeSimConfigWithRawArch(uint32_t itcm_start_address,
+                                      uint32_t itcm_length,
+                                      uint32_t raw_architecture) {
+  sim_config_t config = {
+      .itcm_start_address = itcm_start_address,
+      .itcm_length = itcm_length,
+      .initial_misa_value = 0,
+      .architecture = kCoreIntNPUM4,
+  };
+  static_assert(sizeof(raw_architecture) == sizeof(config.architecture));
+  std::memcpy(&config.architecture, &raw_architecture,
+              sizeof(raw_architecture));
+  return config;
+}
+
+class CosimInvalidConfigRollbackTest
+    : public CosimFixture,
+      public ::testing::WithParamInterface<InvalidConfigCase> {};
+
+// Invalid configs must fail without initializing the handle, leaving it ready
+// to accept a subsequent valid configuration at the top of the 32-bit space.
+TEST_P(CosimInvalidConfigRollbackTest,
+       RejectsInvalidConfigAndAllowsSubsequentValidConfig) {
+  constexpr uint32_t kTopAlignedWordAddress = 0xffff'fffcu;
+  const InvalidConfigCase& test_case = GetParam();
+  sim_config_t invalid_config = MakeSimConfigWithRawArch(
+      test_case.itcm_start_address, test_case.itcm_length,
+      test_case.raw_architecture);
+  sim_config_t valid_top_itcm = {
+      .itcm_start_address = kTopAlignedWordAddress,
+      .itcm_length = kInstructionBytes,
+      .initial_misa_value = 0x4020'1120u,
+      .architecture = kCoreIntNPUM3,
+  };
+
+  EXPECT_NE(mpact_config(&invalid_config), 0);
+  ASSERT_EQ(mpact_config(&valid_top_itcm), 0);
+  EXPECT_THAT(ReadCosimRegister("pc"),
+              ::absl_testing::IsOkAndHolds(kTopAlignedWordAddress));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    InvalidConfigs, CosimInvalidConfigRollbackTest,
+    ::testing::Values(
+        InvalidConfigCase{
+            .name = "ZeroLengthItcm",
+            .itcm_start_address = 0x1000,
+            .itcm_length = 0,
+            .raw_architecture = static_cast<uint32_t>(kCoreIntNPUM4),
+        },
+        InvalidConfigCase{
+            .name = "OverflowItcm",
+            .itcm_start_address = 0xffff'fffcu,
+            .itcm_length = 8,
+            .raw_architecture = static_cast<uint32_t>(kCoreIntNPUM4),
+        },
+        InvalidConfigCase{
+            .name = "OneByteOverflowItcm",
+            .itcm_start_address = 0xffff'fffcu,
+            .itcm_length = kInstructionBytes + 1,
+            .raw_architecture = static_cast<uint32_t>(kCoreIntNPUM4),
+        },
+        InvalidConfigCase{
+            .name = "InvalidArchitecture",
+            .itcm_start_address = 0,
+            .itcm_length = kDefaultItcmLength,
+            .raw_architecture = 99u,
+        }),
+    [](const ::testing::TestParamInfo<InvalidConfigCase>& info) {
+      return std::string(info.param.name);
+    });
+
+TEST_F(CosimFixture, AddMemoryRegionRejectsUnsupportedPermissionBits) {
+  constexpr uint32_t kTestRegionBase = 0x1000;
+  sim_config_t config_data = {
+      .itcm_start_address = 0,
+      .itcm_length = kDefaultItcmLength,
+      .initial_misa_value = 0,
+      .architecture = kCoreIntNPUM4,
+  };
+  ASSERT_EQ(mpact_config(&config_data), 0);
+
+  EXPECT_NE(mpact_add_memory_region(kTestRegionBase, kInstructionBytes,
+                                    kInvalidPermission),
+            0);
+  EXPECT_NE(
+      mpact_add_memory_region(kTestRegionBase, kInstructionBytes,
+                              kMpactMemoryPermissionRead | kInvalidPermission),
+      0);
+}
+
+struct InvalidRangeCase {
+  const char* name;
+  uint32_t start_address;
+  uint32_t length;
+};
+
+class CosimInvalidMemoryRangeTest
+    : public CosimFixture,
+      public ::testing::WithParamInterface<InvalidRangeCase> {};
+
+TEST_P(CosimInvalidMemoryRangeTest, RejectsZeroAndOverflowRanges) {
+  const InvalidRangeCase& test_case = GetParam();
+  sim_config_t config_data = {
+      .itcm_start_address = 0,
+      .itcm_length = kDefaultItcmLength,
+      .initial_misa_value = 0,
+      .architecture = kCoreIntNPUM4,
+  };
+  ASSERT_EQ(mpact_config(&config_data), 0);
+
+  EXPECT_NE(mpact_add_memory_region(test_case.start_address, test_case.length,
+                                    kMpactMemoryPermissionRead),
+            0);
+  EXPECT_NE(
+      mpact_add_load_store_range(test_case.start_address, test_case.length), 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    InvalidRanges, CosimInvalidMemoryRangeTest,
+    ::testing::Values(
+        InvalidRangeCase{
+            .name = "ZeroLength",
+            .start_address = 0x1000,
+            .length = 0,
+        },
+        InvalidRangeCase{
+            .name = "TopWordOverflow",
+            .start_address = 0xffff'fffcu,
+            .length = 8,
+        },
+        InvalidRangeCase{
+            .name = "TopWordOneByteOverflow",
+            .start_address = 0xffff'fffcu,
+            .length = kInstructionBytes + 1,
+        },
+        InvalidRangeCase{
+            .name = "MaxByteTwoByteOverflow",
+            .start_address = 0xffff'ffffu,
+            .length = 2,
+        }),
+    [](const ::testing::TestParamInfo<InvalidRangeCase>& info) {
+      return std::string(info.param.name);
+    });
+
+TEST_F(CosimFixture, MemoryRegionApisAcceptTop32BitBoundaryRanges) {
+  constexpr uint32_t kMaxByteAddress = 0xffff'ffffu;
+  constexpr uint32_t kTopAlignedWordAddress = 0xffff'fffcu;
+  constexpr uint32_t kPreviousWordAddress = 0xffff'fff8u;
+  sim_config_t config_data = {
+      .itcm_start_address = 0,
+      .itcm_length = kDefaultItcmLength,
+      .initial_misa_value = 0,
+      .architecture = kCoreIntNPUM4,
+  };
+  ASSERT_EQ(mpact_config(&config_data), 0);
+
+  EXPECT_EQ(mpact_add_memory_region(kMaxByteAddress, /*length=*/1,
+                                    kMpactMemoryPermissionRead),
+            0);
+  EXPECT_EQ(mpact_add_memory_region(kTopAlignedWordAddress, kInstructionBytes,
+                                    kMpactMemoryPermissionRead),
+            0);
+  EXPECT_EQ(mpact_add_load_store_range(kPreviousWordAddress, kInstructionBytes),
+            0);
 }
 }  // namespace
