@@ -14,8 +14,11 @@
 // limitations under the License.
 
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "sim/coreintnpu_architecture.h"
@@ -25,6 +28,7 @@
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
+#include "absl/strings/str_format.h"
 #include "absl/types/span.h"
 #include "mpact/sim/generic/data_buffer.h"
 #include "external/svdpi_h_file/file/svdpi.h"
@@ -33,8 +37,33 @@ using ::coreintnpu::sim::Architecture;
 using ::coreintnpu::sim::CoreIntNPUSimulator;
 using ::coreintnpu::sim::CoreIntNPUSimulatorOptions;
 using ::coreintnpu::sim::CoreIntNPUV2State;
+using ::coreintnpu::sim::MemoryPermission;
 
 namespace {
+
+static_assert(kMpactMemoryPermissionNone ==
+              static_cast<uint32_t>(MemoryPermission::kNone));
+static_assert(kMpactMemoryPermissionRead ==
+              static_cast<uint32_t>(MemoryPermission::kRead));
+static_assert(kMpactMemoryPermissionWrite ==
+              static_cast<uint32_t>(MemoryPermission::kWrite));
+static_assert(kMpactMemoryPermissionExecute ==
+              static_cast<uint32_t>(MemoryPermission::kExecute));
+
+// Returns true iff [start_address, start_address + length) is nonempty and fits
+// within the 32-bit address space.
+bool IsValidAddressRange32(uint32_t start_address, uint32_t length) {
+  constexpr uint64_t kAddressSpaceSize32 = uint64_t{1} << 32;
+  const uint64_t end_address = static_cast<uint64_t>(start_address) + length;
+  return length != 0 && end_address <= kAddressSpaceSize32;
+}
+
+std::unique_ptr<CoreIntNPUSimulator> CreateConfiguredSimulator(
+    const CoreIntNPUSimulatorOptions& options) {
+  auto simulator = std::make_unique<CoreIntNPUSimulator>(options);
+  CHECK_OK(simulator->WriteRegister("pc", options.itcm_start_address));
+  return simulator;
+}
 
 class MpactHandle {
  public:
@@ -45,24 +74,40 @@ class MpactHandle {
       LOG(ERROR) << "[DPI] Init: is_initialized_ is already true.";
       return false;
     }
+    CoreIntNPUSimulatorOptions next_options = options_;
     if (cosim_config != nullptr) {
-      options_.architecture =
-          static_cast<Architecture>(cosim_config->architecture);
-      options_.itcm_start_address = cosim_config->itcm_start_address;
-      options_.memory_regions.push_back(
+      if (!IsValidAddressRange32(cosim_config->itcm_start_address,
+                                 cosim_config->itcm_length)) {
+        LOG(ERROR) << absl::StreamFormat(
+            "[DPI] Invalid ITCM region: start=0x%08x length=0x%x",
+            cosim_config->itcm_start_address, cosim_config->itcm_length);
+        return false;
+      }
+      // Read raw representation so invalid caller enum values from C/SV do not
+      // trigger UBSan before validation.
+      std::underlying_type_t<coreintnpu_architecture_t> raw_arch = 0;
+      static_assert(sizeof(raw_arch) == sizeof(cosim_config->architecture));
+      std::memcpy(&raw_arch, &cosim_config->architecture, sizeof(raw_arch));
+      switch (raw_arch) {
+        case kCoreIntNPUV2:
+        case kCoreIntNPUM3:
+        case kCoreIntNPUM4:
+          break;
+        default:
+          LOG(ERROR) << "[DPI] Invalid architecture: " << raw_arch;
+          return false;
+      }
+      next_options.architecture = static_cast<Architecture>(raw_arch);
+      next_options.itcm_start_address = cosim_config->itcm_start_address;
+      next_options.memory_regions.clear();
+      next_options.memory_regions.push_back(
           {.start_address = cosim_config->itcm_start_address,
            .length = cosim_config->itcm_length,
-           .permissions =
-               ::coreintnpu::sim::MemoryPermission::kReadWriteExecute});
-      options_.initial_misa_value = cosim_config->initial_misa_value;
+           .permissions = MemoryPermission::kReadWriteExecute});
+      next_options.initial_misa_value = cosim_config->initial_misa_value;
     }
-    simulator_ = std::make_unique<CoreIntNPUSimulator>(options_);
-    auto status = simulator_->WriteRegister("pc", options_.itcm_start_address);
-    if (!status.ok()) {
-      LOG(ERROR) << "[DPI] Init: Failed to set initial PC: "
-                 << status.message();
-      return false;
-    }
+    simulator_ = CreateConfiguredSimulator(next_options);
+    options_ = std::move(next_options);
     is_initialized_ = true;
     return true;
   }
@@ -75,6 +120,43 @@ class MpactHandle {
     return simulator_->LoadProgram(elf_file);
   }
 
+  // Replaces `simulator_` with a fresh instance at
+  // `options_.itcm_start_address` using `options_`, discarding loaded ELF/RAM
+  // contents and architectural state.
+  void Reset() {
+    if (!is_initialized_) return;
+    simulator_ = CreateConfiguredSimulator(options_);
+  }
+
+  // Clears all configured simulator memory regions and saved option ranges.
+  void ClearMemoryRegions() {
+    options_.memory_regions.clear();
+    state()->ClearMemoryRegions();
+    CHECK_OK(simulator_->top()->InvalidateDecodeCache());
+  }
+
+  // Validates [start_address, start_address + length) and permissions, then
+  // registers the memory permission region in both `options_` and live state.
+  bool AddMemoryRegion(uint32_t start_address, uint32_t length,
+                       uint32_t permissions) {
+    constexpr uint32_t kPermissionMask =
+        static_cast<uint32_t>(MemoryPermission::kReadWriteExecute);
+    if (!IsValidAddressRange32(start_address, length) ||
+        (permissions & ~kPermissionMask) != 0) {
+      LOG(ERROR) << absl::StreamFormat(
+          "[DPI] Invalid memory region [0x%08x, +0x%x) or permissions 0x%x.",
+          start_address, length, permissions);
+      return false;
+    }
+    const auto memory_permissions = static_cast<MemoryPermission>(permissions);
+    options_.memory_regions.push_back({.start_address = start_address,
+                                       .length = length,
+                                       .permissions = memory_permissions});
+    state()->AddMemoryRegion(start_address, length, memory_permissions);
+    CHECK_OK(simulator_->top()->InvalidateDecodeCache());
+    return true;
+  }
+
   CoreIntNPUV2State* state() const { return simulator_->state(); }
   CoreIntNPUSimulator* simulator() const { return simulator_.get(); }
 
@@ -82,10 +164,11 @@ class MpactHandle {
 
   coreintnpu_architecture_t architecture() const {
     switch (options_.architecture) {
+      case Architecture::kM4:
+        return kCoreIntNPUM4;
       case Architecture::kM3:
         return kCoreIntNPUM3;
       case Architecture::kV2:
-      default:
         return kCoreIntNPUV2;
     }
   }
@@ -107,6 +190,23 @@ class MpactHandle {
 };
 
 MpactHandle* g_mpact_handle = nullptr;
+
+// Validates that the global simulator handle exists and has been configured,
+// returning nullptr and setting *error_code (-1 or -2) otherwise.
+MpactHandle* RequireConfiguredHandle(const char* api_name, int* error_code) {
+  if (g_mpact_handle == nullptr) {
+    LOG(ERROR) << "[DPI] " << api_name << ": g_mpact_handle is null.";
+    *error_code = -1;
+    return nullptr;
+  }
+  if (!g_mpact_handle->is_initialized()) {
+    LOG(WARNING) << "[DPI] " << api_name << ": mpact_config must be "
+                 << "run before " << api_name << ".";
+    *error_code = -2;
+    return nullptr;
+  }
+  return g_mpact_handle;
+}
 }  // namespace
 
 extern "C" {
@@ -136,19 +236,34 @@ int mpact_config(const sim_config_t* config) {
   return 0;
 }
 
-int mpact_add_load_store_range(uint32_t start_address, uint32_t length) {
-  if (g_mpact_handle == nullptr) {
-    LOG(ERROR) << "[DPI] mpact_add_load_store_range: g_mpact_handle is null.";
-    return -1;
-  }
-  if (!g_mpact_handle->is_initialized()) {
-    LOG(WARNING) << "[DPI] mpact_add_load_store_range: mpact_config must be "
-                 << "run before mpact_add_load_store_range.";
-    return -2;
-  }
-  g_mpact_handle->state()->AddMemoryRegion(
-      start_address, length, ::coreintnpu::sim::MemoryPermission::kReadWrite);
+int mpact_clear_memory_regions() {
+  int error_code = 0;
+  MpactHandle* handle =
+      RequireConfiguredHandle("mpact_clear_memory_regions", &error_code);
+  if (handle == nullptr) return error_code;
+  handle->ClearMemoryRegions();
   return 0;
+}
+
+int mpact_add_memory_region(uint32_t start_address, uint32_t length,
+                            uint32_t permissions) {
+  int error_code = 0;
+  MpactHandle* handle =
+      RequireConfiguredHandle("mpact_add_memory_region", &error_code);
+  if (handle == nullptr) return error_code;
+  return handle->AddMemoryRegion(start_address, length, permissions) ? 0 : -3;
+}
+
+int mpact_add_load_store_range(uint32_t start_address, uint32_t length) {
+  int error_code = 0;
+  MpactHandle* handle =
+      RequireConfiguredHandle("mpact_add_load_store_range", &error_code);
+  if (handle == nullptr) return error_code;
+  return handle->AddMemoryRegion(
+             start_address, length,
+             static_cast<uint32_t>(MemoryPermission::kReadWrite))
+             ? 0
+             : -3;
 }
 
 int mpact_load_program(const char* elf_file) {
@@ -175,10 +290,12 @@ int mpact_load_program(const char* elf_file) {
 }
 
 int mpact_reset() {
-  if (g_mpact_handle != nullptr) {
-    mpact_fini();
+  if (g_mpact_handle == nullptr) {
+    LOG(ERROR) << "[DPI] mpact_reset: g_mpact_handle is null.";
+    return -1;
   }
-  return mpact_init();
+  g_mpact_handle->Reset();
+  return 0;
 }
 
 int mpact_step(const svLogicVecVal* instruction) {
