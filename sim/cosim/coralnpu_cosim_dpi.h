@@ -36,6 +36,15 @@ typedef struct {
   coralnpu_architecture_t architecture;
 } sim_config_t;
 
+// Bit mask accepted by mpact_add_memory_region(). These values intentionally
+// match the simulator's internal read/write/execute permission bits.
+typedef enum {
+  kMpactMemoryPermissionNone = 0,
+  kMpactMemoryPermissionRead = 1,
+  kMpactMemoryPermissionWrite = 2,
+  kMpactMemoryPermissionExecute = 4,
+} mpact_memory_permission_t;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -46,11 +55,29 @@ extern "C" {
 int mpact_init();
 
 // Configure the MPACT simulator. This function should be called after
-// mpact_init. If not called, the default configuration is used.
+// mpact_init. If not called, the default configuration is used. When non-null,
+// custom ITCM configuration replaces the default memory map.
 // Return 0 on success, non-zero on failure.
 int mpact_config(const sim_config_t* config);
 
+// Remove every configured memory permission region. The simulator must
+// already be configured. A subsequent mpact_reset() preserves the cleared
+// map and any regions added after this call.
+// Return 0 on success, non-zero on failure.
+int mpact_clear_memory_regions();
+
+// Add a memory permission region. `permissions` is an OR of
+// mpact_memory_permission_t values. Regions are checked in insertion order,
+// so a narrow deny region (permissions=0) can precede a broader allow region.
+// The half-open range [start_address, start_address + length) must be nonempty
+// and must not exceed the 32-bit address space.
+// Return 0 on success, non-zero on failure.
+int mpact_add_memory_region(uint32_t start_address, uint32_t length,
+                            uint32_t permissions);
+
 // Configure the MPACT simulator to allow LOAD/STORE access to a memory range.
+// This compatibility API is equivalent to mpact_add_memory_region() with
+// read and write permission.
 // Return 0 on success, non-zero on failure.
 int mpact_add_load_store_range(uint32_t start_address, uint32_t length);
 
@@ -58,7 +85,8 @@ int mpact_add_load_store_range(uint32_t start_address, uint32_t length);
 // Return 0 on success, non-zero on failure.
 int mpact_load_program(const char* elf_file);
 
-// Reset the MPACT simulator's architectural state.
+// Reset the MPACT simulator's architectural state and memory while preserving
+// its configured options and memory regions.
 // Return 0 on success, non-zero on failure.
 int mpact_reset();
 

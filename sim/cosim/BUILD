@@ -36,6 +36,7 @@ cc_library(
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/strings:str_format",
         "@abseil-cpp//absl/types:span",
         "@mpact-sim//mpact/sim/generic:core",
         # INTERNAL_VERILATOR_DEPENDENCY,
