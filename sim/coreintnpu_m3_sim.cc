@@ -13,10 +13,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <signal.h>
-
 #include <cstdint>
-#include <cstdlib>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -25,12 +22,14 @@
 #include "sim/coreintnpu_architecture.h"
 #include "sim/coreintnpu_simulator.h"
 #include "sim/coreintnpu_v2_state.h"
+#include "sim/scoped_sigint_guard.h"
 #include "absl/flags/flag.h"
 #include "absl/flags/marshalling.h"
 #include "absl/flags/parse.h"
 #include "absl/flags/usage.h"
 #include "absl/log/initialize.h"
 #include "absl/log/log.h"
+#include "absl/status/status.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
@@ -61,22 +60,6 @@ ABSL_FLAG(std::vector<std::string>, allow_memory_region,
           "Repeat this option to specify multiple regions.");
 
 ABSL_FLAG(bool, semihost_htif, false, "HTIF semihosting");
-
-// Static pointer to the simulator instance. Used by the control-C handler.
-static CoreIntNPUSimulator* g_simulator = nullptr;
-
-// Control-c handler to interrupt any running simulation.
-static void sim_sigint_handler(int arg) {
-  if (g_simulator != nullptr) {
-    absl::Status status = g_simulator->Halt();
-    if (!status.ok()) {
-      LOG(ERROR) << "Error halting simulation: " << status;
-    }
-    return;
-  } else {
-    exit(-1);
-  }
-}
 
 int main(int argc, char** argv) {
   absl::InitializeLog();
@@ -139,13 +122,8 @@ int main(int argc, char** argv) {
   CoreIntNPUSimulator simulator(options);
 
   // Set up control-c handling.
-  g_simulator = &simulator;
-  struct sigaction sa;
-  sa.sa_flags = 0;
-  sigemptyset(&sa.sa_mask);
-  sigaddset(&sa.sa_mask, SIGINT);
-  sa.sa_handler = &sim_sigint_handler;
-  sigaction(SIGINT, &sa, nullptr);
+  const coreintnpu::sim::ScopedSigintGuard sigint_guard(
+      [&simulator]() { simulator.Halt().IgnoreError(); });
 
   bool interactive = absl::GetFlag(FLAGS_i) || absl::GetFlag(FLAGS_interactive);
   std::optional<uint32_t> entry_point = absl::GetFlag(FLAGS_entry_point);
@@ -178,6 +156,5 @@ int main(int argc, char** argv) {
     std::cout << absl::StrFormat("Simulation done: %0.3f sec\n", sec);
   }
 
-  g_simulator = nullptr;
   return 0;
 }
